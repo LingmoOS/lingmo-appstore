@@ -244,19 +244,30 @@ private:
     std::vector<Label*> m_values;
 };
 
+class CardText final : public Button
+{
+public:
+    using Button::Button;
+    void forceLayout() { layout(); }
+protected:
+    void layout() override { Button::layout(); }
+    void paint(Painter&) override {}
+};
+
+class CardImage final : public ImageView
+{
+public:
+    void forceLayout() { layout(); }
+};
+
 class AppRow final : public View
 {
 public:
     explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<ImageView>()), m_fallbackIcon(addChild<ThemeIcon>("applications-other", 52)),
-          m_title(addChild<StyledLabel>()), m_subtitle(addChild<StyledLabel>()),
+        : m_client(client), m_icon(addChild<CardImage>()), m_fallbackIcon(addChild<ThemeIcon>("applications-other", 52)),
+          m_title(addChild<CardText>()), m_subtitle(addChild<CardText>()),
           m_install(addChild<Button>(tr("Install")))
     {
-        m_title->setFontSize(14);
-        m_title->setWeight(600);
-        m_subtitle->setFontSize(12);
-        m_subtitle->setColor(ColorRecipe(ColorId::DisabledText));
-        m_subtitle->setElide(Label::Elide::Right);
         m_icon->setFillMode(ImageView::FillMode::PreserveAspectFit);
         m_icon->setCornerRadius(10);
         setCursorShape(CursorShape::Pointer);
@@ -273,6 +284,8 @@ public:
         m_subtitle->setVisible(true);
         m_install->setVisible(true);
         m_install->onClicked = m_clicked;
+        m_title->onClicked = m_clicked;
+        m_subtitle->onClicked = m_clicked;
         setName("applicationCard");
         m_icon->setSource({});
         const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
@@ -290,6 +303,9 @@ public:
                 });
         }
         layout();
+        m_title->forceLayout();
+        m_subtitle->forceLayout();
+        m_icon->forceLayout();
         if (window()) window()->requestLayout();
         requestPaint();
     }
@@ -303,7 +319,7 @@ protected:
         m_fallbackIcon->setGeometry({24, (r.height - 52) / 2, 52, 52});
         const double textX = 98;
         const double width = std::max(0.0, r.width - textX - 104);
-        m_title->setGeometry({textX, 18, width, 24});
+        m_title->setGeometry({textX, 18, width, 28});
         m_subtitle->setGeometry({textX, 48, width, 40});
         m_install->setGeometry({std::max(textX, r.width - 86), (r.height - 34) / 2, 70, 34});
     }
@@ -316,10 +332,6 @@ protected:
                                painter.borderWidth(1), theme.text.withAlpha(0.08));
         // Keep a readable card state even while image/text children are being
         // rebound by the virtualized list.
-        if (!m_app.name.empty()) {
-            m_title->setColor(ColorRecipe(ColorId::Text));
-            m_subtitle->setColor(ColorRecipe(ColorId::DisabledText));
-        }
     }
     void pointerEnter() override { m_hovered = true; requestPaint(); }
     void pointerLeave() override { m_hovered = false; m_pressed = false; requestPaint(); }
@@ -331,10 +343,10 @@ protected:
     }
 private:
     CatalogClient& m_client;
-    ImageView* m_icon;
+    CardImage* m_icon;
     ThemeIcon* m_fallbackIcon;
-    StyledLabel* m_title;
-    StyledLabel* m_subtitle;
+    CardText* m_title;
+    CardText* m_subtitle;
     Button* m_install;
     App m_app;
     std::function<void()> m_clicked;
