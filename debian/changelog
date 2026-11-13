@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.11+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.12+lingmo1) unstable; urgency=medium
 
-  * Use the SDK standard label renderer for catalog cards.
-  * Keep a visible theme icon fallback while catalog icons download.
+  * Load catalog card icons with the same ImageView path as application details.
+  * Keep a theme icon fallback until the cached app icon is ready.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

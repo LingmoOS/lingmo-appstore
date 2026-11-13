@@ -244,17 +244,11 @@ private:
     std::vector<Label*> m_values;
 };
 
-class CardImage final : public ImageView
-{
-public:
-    void forceLayout() { layout(); }
-};
-
 class AppRow final : public View
 {
 public:
     explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<CardImage>()), m_fallbackIcon(addChild<ThemeIcon>("application-x-executable", 52)),
+        : m_client(client), m_icon(addChild<ImageView>()), m_fallbackIcon(addChild<ThemeIcon>("applications-other", 52)),
           m_title(addChild<StyledLabel>()), m_subtitle(addChild<StyledLabel>()),
           m_install(addChild<Button>(tr("Install")))
     {
@@ -296,7 +290,6 @@ public:
                 });
         }
         layout();
-        m_icon->forceLayout();
         if (window()) window()->requestLayout();
         requestPaint();
     }
@@ -338,7 +331,7 @@ protected:
     }
 private:
     CatalogClient& m_client;
-    CardImage* m_icon;
+    ImageView* m_icon;
     ThemeIcon* m_fallbackIcon;
     StyledLabel* m_title;
     StyledLabel* m_subtitle;
