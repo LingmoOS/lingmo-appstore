@@ -282,6 +282,7 @@ public:
                 });
         }
         layout();
+        if (window()) window()->requestLayout();
         requestPaint();
     }
     ~AppRow() override { m_alive.reset(); }
