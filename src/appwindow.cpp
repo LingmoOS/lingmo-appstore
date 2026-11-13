@@ -590,10 +590,6 @@ public:
 
     void updateApps(const std::vector<App>& apps)
     {
-        const double available = std::max(0.0, m_content->localRect().width - 2 * kPageMargin);
-        m_gridColumns = std::clamp<size_t>(static_cast<size_t>(available / 250.0), 1, 4);
-        m_list->setRowCount(apps.size());
-        m_list->reload();
         m_featureLeft->setVisible(false);
         m_featureRight->setVisible(false);
         const size_t count = apps.size();
@@ -731,6 +727,12 @@ protected:
         const RectF c = m_content->localRect();
         const double x = kPageMargin, width = std::max(0.0, c.width - 2 * kPageMargin);
         const double contentTop = kHeaderHeight;
+        const size_t columns = std::clamp<size_t>(static_cast<size_t>(std::floor(width / 250.0)), 2, 6);
+        if (columns != m_gridColumns) {
+            m_gridColumns = columns;
+            m_list->setRowCount((m_owner.m_visibleApps.size() + m_gridColumns - 1) / m_gridColumns);
+            m_list->reload();
+        }
         m_search->setGeometry({x, contentTop + 26, std::max(180.0, width - 54), 38});
         m_refresh->setGeometry({c.width - kPageMargin - 34, contentTop + 29, 30, 30});
         m_featureLeft->setGeometry({x, contentTop + 82, 0, 0});

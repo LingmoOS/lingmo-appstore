@@ -82,7 +82,7 @@ static void collect(const Value& value, std::string category, const std::string&
     }
 
     std::string name = firstString(value, {"Name", "name", "title", "appName", "display_name"});
-    std::string package = firstString(value, {"Pkgname", "pkgname", "package", "packageName", "Package", "slug", "path", "spk", "url", "app_url", "detail_url"});
+    std::string package = firstString(value, {"Pkgname", "pkgname", "package", "packageName", "Package", "pkg", "id", "slug", "path", "spk", "url", "app_url", "detail_url"});
     if (package.empty()) package = inherited;
     package = cleanSlug(std::move(package), category);
     std::string appCategory = firstString(value, {"Category", "category", "type"});
@@ -94,9 +94,26 @@ static void collect(const Value& value, std::string category, const std::string&
         appCategory = routeCategory.substr(parent == std::string::npos ? 0 : parent + 1);
     }
     if (appCategory.empty()) appCategory = category;
-    if (!name.empty() && !package.empty()) {
+    if (name.empty() && !package.empty() && value.toObject().size() == 1) {
+        const auto& [key, child] = *value.toObject().begin();
+        if ((child.isObject() || child.isArray()) && !categoryForKey(key).empty()) {
+            collect(child, key, {}, apps, seen);
+            return;
+        }
+    }
+    if (name.empty()) {
+        bool hasNestedValue = false;
+        for (const auto& [key, child] : value.toObject()) {
+            if (child.isObject() || child.isArray()) {
+                hasNestedValue = true;
+                collect(child, categoryForKey(key).empty() ? category : categoryForKey(key), key, apps, seen);
+            }
+        }
+        if (hasNestedValue) return;
+    }
+    if (!package.empty()) {
         App app;
-        app.name = std::move(name);
+        app.name = name.empty() ? package : std::move(name);
         app.package = std::move(package);
         app.category = std::move(appCategory);
         app.description = firstString(value, {"Description", "description", "summary", "desc"});
@@ -121,7 +138,9 @@ std::vector<App> parseCatalog(const Value& root, const std::string& category)
 
 App parseAppInfo(const Value& root, App app)
 {
-    app.name = firstString(root, {"Name", "name"}).empty() ? app.name : firstString(root, {"Name", "name"});
+    app.name = firstString(root, {"Name", "name", "title", "appName", "display_name"}).empty()
+        ? (app.name.empty() ? app.package : app.name)
+        : firstString(root, {"Name", "name", "title", "appName", "display_name"});
     app.package = firstString(root, {"Pkgname", "pkgname", "Package"}).empty() ? app.package : firstString(root, {"Pkgname", "pkgname", "Package"});
     app.description = firstString(root, {"Description", "description", "summary"}).empty() ? app.description : firstString(root, {"Description", "description", "summary"});
     app.iconUrl = firstString(root, {"icons", "icon", "Icon", "icon_url"});

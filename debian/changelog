@@ -1,7 +1,7 @@
-lingmo-appstore (1.0.2+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.3+lingmo1) unstable; urgency=medium
 
-  * Replace the home banners with responsive application cards.
-  * Fix empty application rows with name and package fallbacks.
-  * Move application management to the bottom of the sidebar.
+  * Keep catalog entries that only provide a package identifier.
+  * Reflow application cards between two and six columns as the window changes.
+  * Use package identifiers as a visible name fallback.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800
