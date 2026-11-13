@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.8+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.9+lingmo1) unstable; urgency=medium
 
-  * Force a window layout pass after virtualized app card binding.
-  * Keep app card controls visible while catalog data is refreshed.
+  * Layout card labels and images immediately after virtualized binding.
+  * Render names, descriptions and icons alongside install actions.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

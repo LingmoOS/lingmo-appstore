@@ -243,11 +243,24 @@ private:
     std::vector<Label*> m_values;
 };
 
+class CardLabel final : public Label
+{
+public:
+    using Label::Label;
+    void forceLayout() { layout(); }
+};
+
+class CardImage final : public ImageView
+{
+public:
+    void forceLayout() { layout(); }
+};
+
 class AppRow final : public View
 {
 public:
     explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<ImageView>()), m_title(addChild<Label>()), m_subtitle(addChild<Label>()),
+        : m_client(client), m_icon(addChild<CardImage>()), m_title(addChild<CardLabel>()), m_subtitle(addChild<CardLabel>()),
           m_install(addChild<Button>(tr("Install")))
     {
         m_title->setFontSize(14);
@@ -282,6 +295,9 @@ public:
                 });
         }
         layout();
+        m_icon->forceLayout();
+        m_title->forceLayout();
+        m_subtitle->forceLayout();
         if (window()) window()->requestLayout();
         requestPaint();
     }
@@ -316,9 +332,9 @@ protected:
     }
 private:
     CatalogClient& m_client;
-    ImageView* m_icon;
-    Label* m_title;
-    Label* m_subtitle;
+    CardImage* m_icon;
+    CardLabel* m_title;
+    CardLabel* m_subtitle;
     Button* m_install;
     App m_app;
     std::function<void()> m_clicked;
