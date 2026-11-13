@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.13+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.14+lingmo1) unstable; urgency=medium
 
-  * Layout transparent card text controls through the SDK Button path.
-  * Trigger the same image layout pass used by the detail icon.
+  * Resolve catalog card metadata and icons through app.json like Spark Store.
+  * Load icon.png only after the application route is resolved.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

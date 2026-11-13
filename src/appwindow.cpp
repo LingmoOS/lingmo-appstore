@@ -288,20 +288,22 @@ public:
         m_subtitle->onClicked = m_clicked;
         setName("applicationCard");
         m_icon->setSource({});
-        const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
-        if (std::filesystem::exists(path)) {
-            m_icon->setSource(path.string());
-            m_fallbackIcon->setVisible(false);
-        } else {
-            const auto weak = std::weak_ptr<int>(m_alive);
-            m_client.download(iconUrlFor(defaultServerUrl(), app), path,
-                [this, weak, package = app.package, path](bool ok, std::string, std::string) {
-                    if (ok && !weak.expired() && m_app.package == package) {
-                        m_icon->setSource(path.string());
-                        m_fallbackIcon->setVisible(false);
-                    }
-                });
-        }
+        loadIcon(app);
+        // Spark Store resolves the display fields from app.json before it
+        // requests icon.png. This also handles catalog entries represented by
+        // a route path rather than a complete package record.
+        const auto requested = app;
+        m_client.get(appInfoUrl(defaultServerUrl(), requested), [this, requested](bool ok, std::string body, std::string) {
+            if (!ok || m_app.package != requested.package || m_app.category != requested.category) return;
+            const auto json = Lingmo::base::json::Value::parse(body);
+            if (!json) return;
+            m_app = parseAppInfo(*json, requested);
+            m_title->setText(m_app.name.empty() ? m_app.package : m_app.name);
+            m_subtitle->setText(m_app.description.empty() ? m_app.package : m_app.description);
+            loadIcon(m_app);
+            if (window()) window()->requestLayout();
+            requestPaint();
+        });
         layout();
         m_title->forceLayout();
         m_subtitle->forceLayout();
@@ -342,6 +344,25 @@ protected:
         m_pressed = false;
     }
 private:
+    void loadIcon(const App& app)
+    {
+        const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
+        if (std::filesystem::exists(path)) {
+            m_icon->setSource(path.string());
+            m_fallbackIcon->setVisible(false);
+            return;
+        }
+        const auto weak = std::weak_ptr<int>(m_alive);
+        m_client.download(iconUrlFor(defaultServerUrl(), app), path,
+            [this, weak, package = app.package, path](bool ok, std::string, std::string) {
+                if (ok && !weak.expired() && m_app.package == package) {
+                    m_icon->setSource(path.string());
+                    m_fallbackIcon->setVisible(false);
+                    if (window()) window()->requestLayout();
+                }
+            });
+    }
+
     CatalogClient& m_client;
     CardImage* m_icon;
     ThemeIcon* m_fallbackIcon;
