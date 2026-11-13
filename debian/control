@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+Source: lingmo-appstore
+Section: utils
+Priority: optional
+Maintainer: Lingmo OS Team <team@lingmo.org>
+Build-Depends: cmake,
+               debhelper-compat (= 13),
+               lingmo-sdk-dev,
+               pkg-config
+Standards-Version: 4.7.2
+Homepage: https://github.com/LingmoOS/lingmo-appstore
+
+Package: lingmo-appstore
+Architecture: any
+Depends: curl,
+         lingmo-sdk-dev,
+         spark-store,
+         ${misc:Depends},
+         ${shlibs:Depends}
+Description: Lingmo OS application store
+ A native application store using the Spark Store application catalog.

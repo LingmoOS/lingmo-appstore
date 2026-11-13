@@ -1,0 +1,7 @@
+lingmo-appstore (1.0.2+lingmo1) unstable; urgency=medium
+
+  * Replace the home banners with responsive application cards.
+  * Fix empty application rows with name and package fallbacks.
+  * Move application management to the bottom of the sidebar.
+
+ -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

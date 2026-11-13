@@ -1,0 +1,9 @@
+/obj-*/
+/build/
+/debian/.debhelper/
+/debian/lingmo-appstore/
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/debhelper-build-stamp
+/debian/files
+*.swp

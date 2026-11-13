@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 LingmoOS Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Desktop Entry]
+Version=1.0.2
+Name=App Store
+Name[zh_CN]=应用商店
+Comment=Browse and install applications
+Comment[zh_CN]=浏览和安装应用
+Exec=lingmo-appstore
+Icon=lingmo-appstore
+Terminal=false
+Type=Application
+Categories=System;PackageManager;
+Keywords=Apps;Store;Software;Install;
+Keywords[zh_CN]=应用;商店;软件;安装;
+StartupNotify=true
