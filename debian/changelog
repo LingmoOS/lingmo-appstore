@@ -1,7 +1,6 @@
-lingmo-appstore (1.0.3+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.5+lingmo1) unstable; urgency=medium
 
-  * Keep catalog entries that only provide a package identifier.
-  * Reflow application cards between two and six columns as the window changes.
-  * Use package identifiers as a visible name fallback.
+  * Fill every responsive grid column at maximum window size.
+  * Keep application card text visible after catalog binding.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

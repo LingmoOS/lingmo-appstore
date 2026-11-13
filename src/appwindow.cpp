@@ -29,6 +29,7 @@
 #include "ui/window_header.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <sstream>
@@ -274,6 +275,8 @@ public:
                     if (ok && !weak.expired() && m_app.package == package) m_icon->setSource(path.string());
                 });
         }
+        requestLayout();
+        requestPaint();
     }
     ~AppRow() override { m_alive.reset(); }
     bool acceptsPointer() const override { return true; }
@@ -284,10 +287,8 @@ protected:
         m_icon->setGeometry({18, (r.height - 64) / 2, 64, 64});
         const double textX = 98;
         const double width = std::max(0.0, r.width - textX - 18);
-        const SizeF title = m_title->sizeHint();
-        const SizeF subtitle = m_subtitle->sizeHint();
-        m_title->setGeometry({textX, 22, width, title.height});
-        m_subtitle->setGeometry({textX, 50, width, subtitle.height});
+        m_title->setGeometry({textX, 18, width, 24});
+        m_subtitle->setGeometry({textX, 48, width, 40});
     }
     void paint(Painter& painter) override
     {
@@ -320,33 +321,32 @@ private:
 class AppGridRow final : public View
 {
 public:
-    explicit AppGridRow(CatalogClient& client) : m_left(addChild<AppRow>(client)), m_right(addChild<AppRow>(client)), m_third(addChild<AppRow>(client)), m_fourth(addChild<AppRow>(client)) {}
+    explicit AppGridRow(CatalogClient& client)
+        : m_cells{addChild<AppRow>(client), addChild<AppRow>(client), addChild<AppRow>(client),
+                   addChild<AppRow>(client), addChild<AppRow>(client), addChild<AppRow>(client)} {}
     void bind(const std::vector<App>& apps, size_t row, size_t columns, std::function<void(const App&)> open)
     {
-        AppRow* cells[] = {m_left, m_right, m_third, m_fourth};
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < m_cells.size(); ++i) {
             const size_t index = row * columns + i;
-            cells[i]->setVisible(i < columns && index < apps.size());
+            m_cells[i]->setVisible(i < columns && index < apps.size());
             if (i < columns && index < apps.size()) {
                 App app = apps[index];
-                cells[i]->bind(app, [open, app = std::move(app)] { open(app); });
+                m_cells[i]->bind(app, [open, app = std::move(app)] { open(app); });
             }
         }
         m_columns = columns;
+        requestLayout();
     }
 protected:
     void layout() override
     {
         const double gap = 14;
         const double cell = (localRect().width - gap * (m_columns - 1)) / m_columns;
-        AppRow* cells[] = {m_left, m_right, m_third, m_fourth};
-        for (size_t i = 0; i < 4; ++i) cells[i]->setGeometry({i * (cell + gap), 0, cell, localRect().height});
+        for (size_t i = 0; i < m_cells.size(); ++i)
+            m_cells[i]->setGeometry({i * (cell + gap), 0, cell, localRect().height});
     }
 private:
-    AppRow* m_left;
-    AppRow* m_right;
-    AppRow* m_third;
-    AppRow* m_fourth;
+    std::array<AppRow*, 6> m_cells;
     size_t m_columns = 1;
 };
 
@@ -851,7 +851,7 @@ private:
     NavigationRow* m_manageRow = nullptr;
     bool m_managementPage = false;
     bool m_speedPage = false;
-    size_t m_gridColumns = 1;
+    size_t m_gridColumns = 2;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);
     std::optional<bool> m_glassDark;
     std::optional<bool> m_glassAvailable;
