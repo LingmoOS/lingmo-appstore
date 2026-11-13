@@ -247,7 +247,8 @@ class AppRow final : public View
 {
 public:
     explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<ImageView>()), m_title(addChild<Label>()), m_subtitle(addChild<Label>())
+        : m_client(client), m_icon(addChild<ImageView>()), m_title(addChild<Label>()), m_subtitle(addChild<Label>()),
+          m_install(addChild<Button>(tr("Install")))
     {
         m_title->setFontSize(14);
         m_title->setWeight(600);
@@ -264,6 +265,11 @@ public:
         m_clicked = std::move(clicked);
         m_title->setText(app.name.empty() ? app.package : app.name);
         m_subtitle->setText(app.description.empty() ? app.package : app.description);
+        m_icon->setVisible(true);
+        m_title->setVisible(true);
+        m_subtitle->setVisible(true);
+        m_install->setVisible(true);
+        m_install->onClicked = m_clicked;
         m_icon->setSource({});
         const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
         if (std::filesystem::exists(path)) {
@@ -286,9 +292,10 @@ protected:
         const RectF r = localRect();
         m_icon->setGeometry({18, (r.height - 64) / 2, 64, 64});
         const double textX = 98;
-        const double width = std::max(0.0, r.width - textX - 18);
+        const double width = std::max(0.0, r.width - textX - 104);
         m_title->setGeometry({textX, 18, width, 24});
         m_subtitle->setGeometry({textX, 48, width, 40});
+        m_install->setGeometry({std::max(textX, r.width - 86), (r.height - 34) / 2, 70, 34});
     }
     void paint(Painter& painter) override
     {
@@ -311,6 +318,7 @@ private:
     ImageView* m_icon;
     Label* m_title;
     Label* m_subtitle;
+    Button* m_install;
     App m_app;
     std::function<void()> m_clicked;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);
