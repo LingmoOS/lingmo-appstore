@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.15+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.16+lingmo1) unstable; urgency=medium
 
-  * Force catalog requests to HTTP/1.1 for CDN compatibility.
-  * Retry transient curl connection and HTTP stream failures.
+  * Match Spark Store request headers for catalog and icon downloads.
+  * Use TLS 1.2 for compatibility with older CDN TLS endpoints.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

@@ -37,8 +37,10 @@ void CatalogClient::start(std::string url, std::optional<std::filesystem::path> 
     m_processes.emplace(id, std::move(process));
 
     std::vector<std::string> args = {"--fail", "--location", "--silent", "--show-error", "--http1.1",
+                                     "--tlsv1.2", "--tls-max", "1.2",
                                      "--retry", "3", "--retry-all-errors", "--connect-timeout", "10", "--max-time", "45",
-                                     "--user-agent", "LingmoAppStore/1.0"};
+                                     "--user-agent", "Mozilla/5.0 Spark-Store/4.8 (Linux; LingmoOS)",
+                                     "--header", "Accept: */*"};
     if (destination) {
         std::error_code error;
         std::filesystem::create_directories(destination->parent_path(), error);
