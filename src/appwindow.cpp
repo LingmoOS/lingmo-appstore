@@ -275,7 +275,7 @@ public:
                     if (ok && !weak.expired() && m_app.package == package) m_icon->setSource(path.string());
                 });
         }
-        requestLayout();
+        layout();
         requestPaint();
     }
     ~AppRow() override { m_alive.reset(); }
@@ -326,6 +326,8 @@ public:
                    addChild<AppRow>(client), addChild<AppRow>(client), addChild<AppRow>(client)} {}
     void bind(const std::vector<App>& apps, size_t row, size_t columns, std::function<void(const App&)> open)
     {
+        m_columns = columns;
+        layout();
         for (size_t i = 0; i < m_cells.size(); ++i) {
             const size_t index = row * columns + i;
             m_cells[i]->setVisible(i < columns && index < apps.size());
@@ -334,8 +336,7 @@ public:
                 m_cells[i]->bind(app, [open, app = std::move(app)] { open(app); });
             }
         }
-        m_columns = columns;
-        requestLayout();
+        requestPaint();
     }
 protected:
     void layout() override
