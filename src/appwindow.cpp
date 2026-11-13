@@ -248,6 +248,8 @@ class CardLabel final : public Label
 public:
     using Label::Label;
     void forceLayout() { layout(); }
+protected:
+    void paint(Painter& painter) override { paintText(painter, {}, std::nullopt); }
 };
 
 class CardImage final : public ImageView
@@ -260,7 +262,8 @@ class AppRow final : public View
 {
 public:
     explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<CardImage>()), m_title(addChild<CardLabel>()), m_subtitle(addChild<CardLabel>()),
+        : m_client(client), m_icon(addChild<CardImage>()), m_fallbackIcon(addChild<ThemeIcon>("application-x-executable", 52)),
+          m_title(addChild<CardLabel>()), m_subtitle(addChild<CardLabel>()),
           m_install(addChild<Button>(tr("Install")))
     {
         m_title->setFontSize(14);
@@ -279,6 +282,7 @@ public:
         m_title->setText(app.name.empty() ? app.package : app.name);
         m_subtitle->setText(app.description.empty() ? app.package : app.description);
         m_icon->setVisible(true);
+        m_fallbackIcon->setVisible(true);
         m_title->setVisible(true);
         m_subtitle->setVisible(true);
         m_install->setVisible(true);
@@ -287,11 +291,15 @@ public:
         const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
         if (std::filesystem::exists(path)) {
             m_icon->setSource(path.string());
+            m_fallbackIcon->setVisible(false);
         } else {
             const auto weak = std::weak_ptr<int>(m_alive);
             m_client.download(iconUrlFor(defaultServerUrl(), app), path,
                 [this, weak, package = app.package, path](bool ok, std::string, std::string) {
-                    if (ok && !weak.expired() && m_app.package == package) m_icon->setSource(path.string());
+                    if (ok && !weak.expired() && m_app.package == package) {
+                        m_icon->setSource(path.string());
+                        m_fallbackIcon->setVisible(false);
+                    }
                 });
         }
         layout();
@@ -308,6 +316,7 @@ protected:
     {
         const RectF r = localRect();
         m_icon->setGeometry({18, (r.height - 64) / 2, 64, 64});
+        m_fallbackIcon->setGeometry({24, (r.height - 52) / 2, 52, 52});
         const double textX = 98;
         const double width = std::max(0.0, r.width - textX - 104);
         m_title->setGeometry({textX, 18, width, 24});
@@ -333,6 +342,7 @@ protected:
 private:
     CatalogClient& m_client;
     CardImage* m_icon;
+    ThemeIcon* m_fallbackIcon;
     CardLabel* m_title;
     CardLabel* m_subtitle;
     Button* m_install;
