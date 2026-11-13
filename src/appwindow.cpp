@@ -25,6 +25,7 @@
 #include "ui/scroll_view.h"
 #include "ui/search_field.h"
 #include "ui/segmented_control.h"
+#include "ui/styled_label.h"
 #include "ui/theme.h"
 #include "ui/window_header.h"
 
@@ -243,15 +244,6 @@ private:
     std::vector<Label*> m_values;
 };
 
-class CardLabel final : public Label
-{
-public:
-    using Label::Label;
-    void forceLayout() { layout(); }
-protected:
-    void paint(Painter& painter) override { paintText(painter, {}, std::nullopt); }
-};
-
 class CardImage final : public ImageView
 {
 public:
@@ -263,7 +255,7 @@ class AppRow final : public View
 public:
     explicit AppRow(CatalogClient& client)
         : m_client(client), m_icon(addChild<CardImage>()), m_fallbackIcon(addChild<ThemeIcon>("application-x-executable", 52)),
-          m_title(addChild<CardLabel>()), m_subtitle(addChild<CardLabel>()),
+          m_title(addChild<StyledLabel>()), m_subtitle(addChild<StyledLabel>()),
           m_install(addChild<Button>(tr("Install")))
     {
         m_title->setFontSize(14);
@@ -287,6 +279,7 @@ public:
         m_subtitle->setVisible(true);
         m_install->setVisible(true);
         m_install->onClicked = m_clicked;
+        setName("applicationCard");
         m_icon->setSource({});
         const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
         if (std::filesystem::exists(path)) {
@@ -304,8 +297,6 @@ public:
         }
         layout();
         m_icon->forceLayout();
-        m_title->forceLayout();
-        m_subtitle->forceLayout();
         if (window()) window()->requestLayout();
         requestPaint();
     }
@@ -330,6 +321,12 @@ protected:
                                 m_hovered ? theme.highlight.withAlpha(0.10) : theme.background, themeCorners());
         painter.drawRoundedRect(localRect().adjusted(2, 2, -2, -2), {14, 0, themeCorners()}, Color{0, 0, 0, 0},
                                painter.borderWidth(1), theme.text.withAlpha(0.08));
+        // Keep a readable card state even while image/text children are being
+        // rebound by the virtualized list.
+        if (!m_app.name.empty()) {
+            m_title->setColor(ColorRecipe(ColorId::Text));
+            m_subtitle->setColor(ColorRecipe(ColorId::DisabledText));
+        }
     }
     void pointerEnter() override { m_hovered = true; requestPaint(); }
     void pointerLeave() override { m_hovered = false; m_pressed = false; requestPaint(); }
@@ -343,8 +340,8 @@ private:
     CatalogClient& m_client;
     CardImage* m_icon;
     ThemeIcon* m_fallbackIcon;
-    CardLabel* m_title;
-    CardLabel* m_subtitle;
+    StyledLabel* m_title;
+    StyledLabel* m_subtitle;
     Button* m_install;
     App m_app;
     std::function<void()> m_clicked;

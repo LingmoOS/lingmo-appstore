@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.10+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.11+lingmo1) unstable; urgency=medium
 
-  * Draw card labels explicitly after virtualized binding.
-  * Add a visible theme icon fallback while catalog icons download.
+  * Use the SDK standard label renderer for catalog cards.
+  * Keep a visible theme icon fallback while catalog icons download.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800
