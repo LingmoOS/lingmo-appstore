@@ -1,6 +1,6 @@
-lingmo-appstore (1.0.14+lingmo1) unstable; urgency=medium
+lingmo-appstore (1.0.15+lingmo1) unstable; urgency=medium
 
-  * Resolve catalog card metadata and icons through app.json like Spark Store.
-  * Load icon.png only after the application route is resolved.
+  * Force catalog requests to HTTP/1.1 for CDN compatibility.
+  * Retry transient curl connection and HTTP stream failures.
 
  -- Lingmo OS Team <team@lingmo.org>  Fri, 13 Nov 2026 12:00:00 +0800

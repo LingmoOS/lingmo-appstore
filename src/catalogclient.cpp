@@ -36,7 +36,8 @@ void CatalogClient::start(std::string url, std::optional<std::filesystem::path> 
     auto done = std::make_shared<Completion>(std::move(completion));
     m_processes.emplace(id, std::move(process));
 
-    std::vector<std::string> args = {"--fail", "--location", "--silent", "--show-error", "--max-time", "45",
+    std::vector<std::string> args = {"--fail", "--location", "--silent", "--show-error", "--http1.1",
+                                     "--retry", "3", "--retry-all-errors", "--connect-timeout", "10", "--max-time", "45",
                                      "--user-agent", "LingmoAppStore/1.0"};
     if (destination) {
         std::error_code error;
