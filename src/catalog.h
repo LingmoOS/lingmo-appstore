@@ -10,8 +10,24 @@
 
 namespace AppStore {
 
+// Where an application comes from. One application can be published by more
+// than one of them, which is what the badges on its page say.
+enum class Source {
+    Store,     // the configured catalog URL, the distribution's own repository
+    Flatpak,   // a Flatpak remote
+    Official,  // the distribution's apt repository
+    Debian,    // the Debian archive
+};
+
 struct App
 {
+    Source source = Source::Store;
+    // Every repository the application is published by, its own first. Empty
+    // for an application whose origin is unknown.
+    std::vector<Source> sources;
+    // False when the repositories only carry it for another architecture or a
+    // newer release than this system.
+    bool compatible = true;
     std::string name;
     std::string package;
     std::string category;
@@ -37,8 +53,21 @@ struct Category
 };
 
 const std::vector<Category>& categories();
+// The translated name of a category; the key itself when it is unknown.
+std::string categoryTitle(const std::string& key);
+// The name of a repository, as the interface shows it.
+std::string sourceName(Source source);
+// Debian version comparison: negative, zero or positive as `a` sorts before,
+// equal to or after `b`. The epoch is handled and digit runs in the upstream
+// part compare numerically, so "1.10" is newer than "1.9".
+int compareVersions(const std::string& a, const std::string& b);
+// The category key a desktop entry's categories name.
+std::string categoryForDesktop(const std::vector<std::string>& categories);
 std::string architectureDirectory();
 std::string defaultServerUrl();
+// The uninstaller for packages the store installed itself, overridable the
+// same way as the catalog URL.
+std::string storeHelperUninstaller();
 std::vector<App> parseCatalog(const Lingmo::base::json::Value& root, const std::string& category);
 App parseAppInfo(const Lingmo::base::json::Value& root, App app);
 std::string catalogUrl(const std::string& server, const std::string& category);

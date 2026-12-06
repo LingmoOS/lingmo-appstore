@@ -8,7 +8,8 @@ Maintainer: Lingmo OS Team <team@lingmo.org>
 Build-Depends: cmake,
                debhelper-compat (= 13),
                lingmo-sdk-dev,
-               pkg-config
+               pkg-config,
+               zlib1g-dev
 Standards-Version: 4.7.2
 Homepage: https://github.com/LingmoOS/lingmo-appstore
 
@@ -16,8 +17,12 @@ Package: lingmo-appstore
 Architecture: any
 Depends: curl,
          lingmo-sdk-dev,
+         pkexec,
          spark-store,
          ${misc:Depends},
          ${shlibs:Depends}
+Recommends: flatpak
 Description: Lingmo OS application store
- A native application store using the Spark Store application catalog.
+ A native application store using the Spark Store catalog, the applications of
+ the LingmoOS and Debian archives, and the Flatpak applications of the
+ configured remote.

@@ -1,3 +1,180 @@
+lingmo-appstore (1.6.5+lingmo1) unstable; urgency=medium
+
+  * A new Updates page lists the applications the repositories carry a newer
+    version of, with a single update action and an update-all batch that runs
+    the updates one at a time.
+  * The installed page gains its own search, Open and Update actions beside
+    Uninstall, with confirmation, a busy row and a toast for the outcome.
+  * The application page offers Open and Uninstall once the application is
+    installed.
+  * A catalog search keeps the local matches while the remote request runs,
+    merges what it returns, and keeps the local results with a Retry action
+    when it fails.
+  * Only one install, update or uninstall runs at a time; a second request is
+    refused with a toast. The installed list no longer clears and flickers
+    while it is read.
+  * The sidebar's last entry is no longer clipped: the list is as tall as the
+    SDK's rows.
+  * A source badge centres its mark and its word as one group, so the text no
+    longer sits off-centre against a wider empty side.
+  * Catalog rows and the detail page read the installed set when the window
+    opens, so an installed application shows Installed or Update instead of
+    an install action. A package whose desktop file name differs from the
+    package name (google-chrome-stable) is found through the program its
+    desktop entry runs.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 12:00:00 +0800
+
+lingmo-appstore (1.6.4+lingmo1) unstable; urgency=medium
+
+  * Downloads no longer stop at a fixed 45-second wall clock: large packages
+    can finish, while a transfer stalled below 1 KiB/s for 30 seconds is
+    abandoned instead.
+  * Download progress is parsed across stderr chunk boundaries and closes at
+    100% on completion, so the bar no longer stops in the eighties or skips
+    the last frame on a fast download.
+  * Failed downloads log curl's diagnostic rather than progress-bar frames.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 02:30:00 +0800
+
+lingmo-appstore (1.6.3+lingmo1) unstable; urgency=medium
+
+  * Source badge labels are centred in the pill on their own; the check or
+    origin mark sits to the label's left instead of being grouped with it,
+    and the pill grows to keep the word in the middle.
+  * Label baselines are placed from the font's cap height, so the word is
+    vertically centred and level with the mark instead of sitting high.
+  * White badge text uses greyscale antialiasing to avoid LCD colour fringes
+    on coloured pills.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 00:55:00 +0800
+
+lingmo-appstore (1.6.2+lingmo1) unstable; urgency=medium
+
+  * Pause/resume and cancel are no longer separate buttons. While an install
+    runs the detail page's single install button becomes its control: the main
+    area reads "Pause"/"Resume" and a cross in the right-hand strip cancels.
+    The bar keeps the button's width and the caption sits directly below it.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 00:26:00 +0800
+
+lingmo-appstore (1.6.1+lingmo1) unstable; urgency=medium
+
+  * The install state survives page changes, including the final "installed",
+    "failed" and "cancelled" captions, and is shown on list rows and search
+    results as well as the detail page.
+  * One install state with generation tokens now drives every callback, so
+    cancelling and immediately installing another application can no longer
+    let a stale callback clear the new install's progress.
+  * An install that reports no percentage shows a running (indeterminate)
+    bar; a download shows the percentage both under the button and on its
+    list row. Pausing shows its own caption and resumes the previous one.
+  * Widen the install action column so pause/resume and cancel labels are
+    never truncated; progress updates no longer relayout the whole page.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 00:23:00 +0800
+
+lingmo-appstore (1.6.0+lingmo1) unstable; urgency=medium
+
+  * Closing the window now leaves the application running in the background,
+    with a tray icon in the status bar; clicking the icon brings the window
+    back, and the tray menu's "Quit" is the only way to leave for good.
+  * A download or install can be paused and resumed, or cancelled, from the
+    two actions under the progress bar.
+
+ -- LingmoOS Contributors <lingmo@lingmo.org>  Sat, 05 Dec 2026 15:35:00 +0800
+
+lingmo-appstore (1.5.0+lingmo1) unstable; urgency=medium
+
+  * The install button reflects what the system already has: "Update" when the
+    catalog carries a newer version than the installed one, and a quiet
+    outline with a check mark and "Installed" when the newest is already in
+    place. The Debian version comparison follows the archive's rules.
+  * The Debian archive is now the lowest priority of the origins: the official
+    repository leads, Flatpak follows, and Debian comes last.
+  * The front page's two feature cards now open their application when clicked.
+  * The title bar's refresh button draws its glyph correctly.
+  * The install button is lifted glass again, and the download and install
+    progress is a bar directly under it, the button's width, with the caption
+    "Downloading…", "Installing…", "Installation complete." or "Installation
+    failed." below; a failed install writes its diagnostics to the store's log
+    in the cache directory.
+  * The title bar's downloads bubble sizes itself to its contents, so it shows
+    instead of collapsing to nothing, and its progress ring no longer draws a
+    stray radius across it.
+
+ -- LingmoOS Contributors <contact@lingmo.org>  Sat, 06 Dec 2026 00:00:00 +0800
+
+lingmo-appstore (1.4.0+lingmo1) unstable; urgency=medium
+
+  * The install button now reports its own progress: a busy spinner with a
+    "Requesting…" caption while a request is in flight, then the accent colour
+    filling the button from the left as a package downloads. The download
+    percentage comes from curl's progress bar.
+  * The title bar gains a downloads button beside the window buttons, with a
+    ring that fills with the overall progress of the running transfers; it
+    opens a bubble listing each download or installation, with its name and
+    progress.
+  * Searching no longer re-folds and re-joins every application's text on each
+    keystroke: the searchable text is built once per catalog load.
+  * The origin badges' text and glyph are now centred in their pill.
+
+ -- LingmoOS Contributors <dev@lingmo.org>  Sat, 05 Dec 2026 15:00:00 +0800
+
+lingmo-appstore (1.3.0+lingmo1) unstable; urgency=medium
+
+  * Badge every application with the repositories that publish it: the
+    LingmoOS mark for the Spark Store catalog, Official for
+    r2packages.lingmo.org, Debian for the Debian archive and Flatpak for
+    Flathub, plus Unknown source and Incompatible when neither applies. The
+    marks are the artwork in data/, drawn white on the repository's colour.
+  * Read the apt package indexes of r2packages.lingmo.org and Debian to know
+    where a package comes from, and mark a package this system cannot install
+    (another architecture, or a release newer than the one it runs).
+  * List the two archives' applications beside the store's: the LingmoOS
+    repository's own applications with the system's icon for their package,
+    and Debian's from its AppStream metadata, whose pictures are unpacked from
+    the icons archive apt already downloaded.
+  * Install and remove archive packages with apt-get through pkexec.
+
+ -- LingmoOS Contributors <dev@lingmo.org>  Sat, 05 Dec 2026 14:05:00 +0800
+
+lingmo-appstore (1.2.0+lingmo1) unstable; urgency=medium
+
+  * Put the settings window's pill-shaped back and forward buttons on the
+    content header, and keep a cursor in the page history so backing out can be
+    followed forward again; Alt+Left, Alt+Right and the keyboard's back and
+    forward keys do the same, and both menus gained Forward.
+  * Move the header's buttons to an overlay above the title bar, so a click on
+    them is no longer taken for a window drag.
+  * Fix the application list's hover: the row wash was handed to withAlpha(),
+    which reads a 0-1 fraction, so a hovered row was painted almost solid black
+    with unreadable text.
+
+ -- LingmoOS Contributors <dev@lingmo.org>  Sat, 05 Dec 2026 13:10:00 +0800
+
+lingmo-appstore (1.1.0+lingmo1) unstable; urgency=medium
+
+  * Redesign the window after the reference store layout: sidebar search and
+    destinations, a Discover page with a featured card and editors' picks, a
+    three-column category page, search results with previews, and a detail page
+    with a facts strip, an about section and screenshots.
+  * Show the catalog itself: every page reads the live store list and the
+    per-application record, with a stand-in glyph until an icon is decoded.
+  * Read the Flatpak remote's AppStream metadata and show those applications
+    beside the Spark catalog in the same sections, categories and search.
+  * Install and remove Flatpak applications with flatpak, list them with their
+    version and icon on the installed page, and name the source in the
+    application page.
+  * Use the SDK sidebar controls for navigation and the SDK search field in the
+    sidebar; the app name sits in the sidebar, the page title in the content.
+  * Keep the local menu fallback in step with the global menu, including its
+    Help submenu.
+  * Translate the new interface into Simplified Chinese, including the
+    destination names, the category names and the facts strip.
+
+ -- Lingmo OS Team <team@lingmo.org>  Sat, 05 Dec 2026 03:05:00 +0800
+
 lingmo-appstore (1.0.16+lingmo1) unstable; urgency=medium
 
   * Match Spark Store request headers for catalog and icon downloads.

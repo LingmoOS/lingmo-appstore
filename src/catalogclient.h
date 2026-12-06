@@ -20,16 +20,25 @@ class CatalogClient
 {
 public:
     using Completion = std::function<void(bool, std::string, std::string)>;
+    // From 0 to 1 as a download advances; sent when the size is known.
+    using Progress = std::function<void(double)>;
 
     explicit CatalogClient(Lingmo::base::EventLoop& loop);
     ~CatalogClient();
 
     void get(std::string url, Completion completion);
-    void download(std::string url, std::filesystem::path destination, Completion completion);
+    int download(std::string url, std::filesystem::path destination, Completion completion, Progress progress = {});
+    // Stop a download returned by download(): the curl process ends and its
+    // completion reports failure.
+    void cancelDownload(int id);
+    // Suspend or resume a download's transfer without ending it.
+    void pauseDownload(int id);
+    void resumeDownload(int id);
     const std::filesystem::path& cacheDirectory() const { return m_cacheDirectory; }
 
 private:
-    void start(std::string url, std::optional<std::filesystem::path> destination, Completion completion);
+    void start(int id, std::string url, std::optional<std::filesystem::path> destination, Completion completion,
+               Progress progress);
 
     Lingmo::base::EventLoop& m_loop;
     std::filesystem::path m_cacheDirectory;

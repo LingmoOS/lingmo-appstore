@@ -9,11 +9,15 @@
 #include <cstdio>
 #include <cstring>
 
+#ifndef LINGMO_APPSTORE_VERSION
+#define LINGMO_APPSTORE_VERSION "unknown"
+#endif
+
 int main(int argc, char** argv)
 {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
-            std::puts("lingmo-appstore 1.0.0");
+            std::puts("lingmo-appstore " LINGMO_APPSTORE_VERSION);
             return 0;
         }
         if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {

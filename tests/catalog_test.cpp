@@ -40,4 +40,10 @@ int main()
     assert(detail.website == "https://example.org");
     assert(detail.tags == "community;tools");
     assert(detail.screenshots.size() == 2);
+
+    // Debian version order: epoch, upstream digits and revision.
+    assert(AppStore::compareVersions("1.10", "1.9") > 0);
+    assert(AppStore::compareVersions("1.9", "1.10") < 0);
+    assert(AppStore::compareVersions("2.0", "2.0") == 0);
+    assert(AppStore::compareVersions("1:1.0", "2.0") > 0);
 }

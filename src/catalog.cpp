@@ -3,9 +3,13 @@
 
 #include "catalog.h"
 
+#include "base/i18n.h"
+
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <set>
+#include <string_view>
 
 namespace AppStore {
 using Lingmo::base::json::Value;
@@ -13,15 +17,112 @@ using Lingmo::base::json::Value;
 const std::vector<Category>& categories()
 {
     static const std::vector<Category> values = {
-        {"", "Featured", "starred"}, {"network", "Internet", "network-wireless"},
-        {"chat", "Communication", "user-available"}, {"music", "Music", "audio-x-generic"},
-        {"video", "Video", "video-x-generic"}, {"image_graphics", "Graphics", "applications-graphics"},
-        {"games", "Games", "applications-games"}, {"office", "Office", "x-office-document"},
-        {"reading", "Reading", "accessories-dictionary"}, {"development", "Development", "applications-development"},
-        {"tools", "Utilities", "applications-utilities"}, {"themes", "Themes", "preferences-desktop-theme"},
-        {"others", "Other", "applications-other"},
+        {"", Lingmo::I18n::trNoop("Featured"), "starred"},
+        {"network", Lingmo::I18n::trNoop("Internet"), "network-wireless"},
+        {"chat", Lingmo::I18n::trNoop("Communication"), "user-available"},
+        {"music", Lingmo::I18n::trNoop("Music"), "audio-x-generic"},
+        {"video", Lingmo::I18n::trNoop("Video"), "video-x-generic"},
+        {"image_graphics", Lingmo::I18n::trNoop("Graphics"), "applications-graphics"},
+        {"games", Lingmo::I18n::trNoop("Games"), "applications-games"},
+        {"office", Lingmo::I18n::trNoop("Office"), "x-office-document"},
+        {"reading", Lingmo::I18n::trNoop("Reading"), "accessories-dictionary"},
+        {"development", Lingmo::I18n::trNoop("Development"), "applications-development"},
+        {"tools", Lingmo::I18n::trNoop("Utilities"), "applications-utilities"},
+        {"themes", Lingmo::I18n::trNoop("Themes"), "preferences-desktop-theme"},
+        {"others", Lingmo::I18n::trNoop("Other"), "applications-other"},
     };
     return values;
+}
+
+std::string categoryTitle(const std::string& key)
+{
+    for (const Category& category : categories())
+        if (key == category.key) return Lingmo::I18n::tr(category.title);
+    return key;
+}
+
+std::string sourceName(Source source)
+{
+    switch (source) {
+    case Source::Store: return Lingmo::I18n::tr("Official");
+    case Source::Flatpak: return "Flathub";
+    case Source::Official: return Lingmo::I18n::tr("Official");
+    case Source::Debian: return "Debian";
+    }
+    return {};
+}
+
+int compareVersions(const std::string& a, const std::string& b)
+{
+    const auto epoch = [](const std::string& v) -> long {
+        const size_t colon = v.find(':');
+        if (colon == std::string::npos) return 0;
+        try {
+            return std::stol(v.substr(0, colon));
+        } catch (...) {
+            return 0;
+        }
+    };
+    const long ea = epoch(a);
+    const long eb = epoch(b);
+    if (ea != eb) return ea < eb ? -1 : 1;
+
+    // The upstream part is everything before the last '-'.
+    const auto upstream = [](const std::string& v) -> std::string_view {
+        const size_t colon = v.find(':');
+        const size_t start = colon == std::string::npos ? 0 : colon + 1;
+        const size_t dash = v.rfind('-');
+        const size_t end = dash == std::string::npos || dash < start ? v.size() : dash;
+        return std::string_view(v).substr(start, end - start);
+    };
+    const std::string_view ua = upstream(a);
+    const std::string_view ub = upstream(b);
+
+    // Compare the upstream parts: digits numerically, the rest bytewise.
+    size_t i = 0, j = 0;
+    while (i < ua.size() && j < ub.size()) {
+        const bool da = std::isdigit(static_cast<unsigned char>(ua[i]));
+        const bool db = std::isdigit(static_cast<unsigned char>(ub[j]));
+        if (da && db) {
+            size_t si = i, sj = j;
+            while (i < ua.size() && std::isdigit(static_cast<unsigned char>(ua[i]))) ++i;
+            while (j < ub.size() && std::isdigit(static_cast<unsigned char>(ub[j]))) ++j;
+            // Skip leading zeroes.
+            while (si + 1 < i && ua[si] == '0') ++si;
+            while (sj + 1 < j && ub[sj] == '0') ++sj;
+            const size_t li = i - si, lj = j - sj;
+            if (li != lj) return li < lj ? -1 : 1;
+            for (size_t k = 0; k < li; ++k) {
+                if (ua[si + k] != ub[sj + k]) return ua[si + k] < ub[sj + k] ? -1 : 1;
+            }
+        } else if (da != db) {
+            return da ? 1 : -1;   // a digit sorts after a letter.
+        } else {
+            if (ua[i] != ub[j]) return ua[i] < ub[j] ? -1 : 1;
+            ++i;
+            ++j;
+        }
+    }
+    if (i < ua.size()) return 1;
+    if (j < ub.size()) return -1;
+    return 0;
+}
+
+std::string categoryForDesktop(const std::vector<std::string>& categories)
+{
+    for (const std::string& category : categories) {
+        if (category == "Graphics") return "image_graphics";
+        if (category == "Video") return "video";
+        if (category == "AudioVideo" || category == "Audio") return "music";
+        if (category == "Game") return "games";
+        if (category == "Office") return "office";
+        if (category == "Network") return "network";
+        if (category == "Development") return "development";
+        if (category == "Education" || category == "Science") return "reading";
+        if (category == "Utility" || category == "System") return "tools";
+        if (category == "Settings" || category == "Themes") return "themes";
+    }
+    return {};
 }
 
 std::string architectureDirectory()
@@ -37,7 +138,30 @@ std::string architectureDirectory()
 #endif
 }
 
-std::string defaultServerUrl() { return "https://cdn-d.spark-app.store/"; }
+std::string defaultServerUrl()
+{
+    // The catalog the store serves. The build-time default is overridden by the
+    // environment, so a downstream can point the store at its own server
+    // without rebuilding.
+    if (const char* configured = std::getenv("LINGMO_APPSTORE_CATALOG_URL"); configured && *configured)
+        return configured;
+#if defined(LINGMO_APPSTORE_CATALOG_URL)
+    return LINGMO_APPSTORE_CATALOG_URL;
+#else
+    return "https://cdn-d.spark-app.store/";
+#endif
+}
+
+std::string storeHelperUninstaller()
+{
+    if (const char* configured = std::getenv("LINGMO_APPSTORE_STORE_HELPER"); configured && *configured)
+        return configured;
+#if defined(LINGMO_APPSTORE_STORE_HELPER)
+    return LINGMO_APPSTORE_STORE_HELPER;
+#else
+    return "/opt/durapps/spark-store/bin/store-helper/uninstaller";
+#endif
+}
 
 static std::string firstString(const Value& value, std::initializer_list<const char*> keys)
 {
@@ -61,6 +185,45 @@ static std::string categoryForKey(const std::string& key)
 {
     for (const Category& category : categories()) if (key == category.key && !key.empty()) return key;
     return {};
+}
+
+// The catalog publishes a one-line summary rarely; most entries carry their
+// text in More, which holds markup and several paragraphs. A card needs the
+// opening sentence only.
+static std::string summaryText(std::string text)
+{
+    std::string cleaned;
+    bool inTag = false;
+    for (char c : text) {
+        if (c == '<') { inTag = true; continue; }
+        if (c == '>') { inTag = false; continue; }
+        if (!inTag) cleaned += c;
+    }
+    if (const size_t newline = cleaned.find('\n'); newline != std::string::npos) cleaned.resize(newline);
+    const size_t first = cleaned.find_first_not_of(" \t\r");
+    const size_t last = cleaned.find_last_not_of(" \t\r");
+    if (first == std::string::npos) return {};
+    cleaned = cleaned.substr(first, last - first + 1);
+    if (cleaned.size() > 180) {
+        // Cut on a character boundary, never inside a UTF-8 sequence.
+        size_t cut = 0;
+        int characters = 0;
+        while (cut < cleaned.size() && characters < 90) {
+            const unsigned char lead = static_cast<unsigned char>(cleaned[cut]);
+            cut += lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+            ++characters;
+        }
+        cleaned.resize(std::min(cut, cleaned.size()));
+        cleaned += "\u2026";
+    }
+    return cleaned;
+}
+
+static std::string summaryOf(const Value& value)
+{
+    std::string text = firstString(value, {"Description", "description", "summary", "desc"});
+    if (text.empty()) text = firstString(value, {"More", "more"});
+    return summaryText(std::move(text));
 }
 
 static void collect(const Value& value, std::string category, const std::string& inherited,
@@ -116,7 +279,7 @@ static void collect(const Value& value, std::string category, const std::string&
         app.name = name.empty() ? package : std::move(name);
         app.package = std::move(package);
         app.category = std::move(appCategory);
-        app.description = firstString(value, {"Description", "description", "summary", "desc"});
+        app.description = summaryOf(value);
         app.iconUrl = firstString(value, {"icons", "icon", "Icon", "icon_url"});
         if (seen.insert(app.category + "/" + app.package).second) apps.push_back(std::move(app));
         return;
@@ -142,7 +305,7 @@ App parseAppInfo(const Value& root, App app)
         ? (app.name.empty() ? app.package : app.name)
         : firstString(root, {"Name", "name", "title", "appName", "display_name"});
     app.package = firstString(root, {"Pkgname", "pkgname", "Package"}).empty() ? app.package : firstString(root, {"Pkgname", "pkgname", "Package"});
-    app.description = firstString(root, {"Description", "description", "summary"}).empty() ? app.description : firstString(root, {"Description", "description", "summary"});
+    if (const std::string summary = summaryOf(root); !summary.empty()) app.description = summary;
     app.iconUrl = firstString(root, {"icons", "icon", "Icon", "icon_url"});
     app.version = firstString(root, {"Version"});
     app.author = firstString(root, {"Author"});

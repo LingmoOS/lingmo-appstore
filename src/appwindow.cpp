@@ -3,45 +3,58 @@
 
 #include "appwindow.h"
 
+#include "appstream.h"
+#include "apt.h"
+#include "flatpak.h"
+#include "storepages.h"
+
+#include "base/application_registry.h"
+#include "base/desktop_entry.h"
 #include "base/i18n.h"
 #include "base/json.h"
 #include "base/paths.h"
-#include "base/application_registry.h"
-#include "base/desktop_entry.h"
-#include "ui/application.h"
+#include "base/process.h"
+
 #include "ui/about_dialog.h"
-#include "ui/button.h"
+#include "ui/application.h"
 #include "ui/color_id.h"
+#include "ui/color_mixer.h"
 #include "ui/color_provider.h"
+#include "ui/dialog_window.h"
+#include "ui/drop_down_popup.h"
 #include "ui/header_button.h"
-#include "ui/icon.h"
-#include "ui/image_view.h"
 #include "ui/keys.h"
 #include "ui/label.h"
-#include "ui/list_view.h"
-#include "ui/layout.h"
 #include "ui/menu.h"
+#include "ui/navigation_buttons.h"
 #include "ui/painter.h"
-#include "ui/scroll_view.h"
+#include "ui/progress_bar.h"
 #include "ui/search_field.h"
-#include "ui/segmented_control.h"
-#include "ui/styled_label.h"
+#include "ui/sidebar.h"
 #include "ui/theme.h"
+#include "ui/toast.h"
 #include "ui/window_header.h"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
+#include <cmath>
+#include <csignal>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 
 using namespace Lingmo::ui;
 
 namespace AppStore {
 namespace {
-constexpr double kSidebarWidth = 246;
-constexpr double kHeaderHeight = 56;
-constexpr double kPageMargin = 26;
+
+constexpr double kSidebarWidth = 232;
+constexpr double kHeaderHeight = 48;
+constexpr double kPagePadding = 34;
+// The XF86Back / XF86Forward keys, bound as the settings window binds them.
+constexpr uint32_t kBackKey = 0x1008ff26;
+constexpr uint32_t kForwardKey = 0x1008ff27;
 
 std::string tr(const char* text) { return Lingmo::I18n::tr(text); }
 
@@ -51,726 +64,560 @@ std::string folded(std::string text)
     return text;
 }
 
-std::string detailText(const App& app)
+// The sidebar's first-level destinations. Sections that stand for a group of
+// catalog categories carry their keys; Discover and Categories browse all of
+// them.
+struct Section
 {
-    std::string source = app.details.empty() ? app.description : app.details;
-    std::string result;
-    size_t start = 0;
-    while (start <= source.size()) {
-        const size_t end = source.find('\n', start);
-        std::string line = source.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        const size_t first = line.find_first_not_of(" \t");
-        if (first != std::string::npos && line.compare(first, 2, "* ") == 0)
-            line.replace(first, 2, "• ");
-        if (!result.empty()) result += '\n';
-        result += line;
-        if (end == std::string::npos) break;
-        start = end + 1;
+    const char* id;
+    const char* title;
+    const char* icon;
+    std::vector<const char*> keys;
+};
+
+const std::vector<Section>& sections()
+{
+    static const std::vector<Section> values = {
+        {"discover", Lingmo::I18n::trNoop("Discover"), "starred-symbolic", {}},
+        {"create", Lingmo::I18n::trNoop("Create"), "applications-graphics-symbolic", {"image_graphics", "music", "video"}},
+        {"work", Lingmo::I18n::trNoop("Work"), "applications-office-symbolic", {"office", "reading"}},
+        {"play", Lingmo::I18n::trNoop("Games"), "applications-games-symbolic", {"games"}},
+        {"develop", Lingmo::I18n::trNoop("Develop"), "applications-development-symbolic", {"development"}},
+        {"categories", Lingmo::I18n::trNoop("Categories"), "view-grid-symbolic", {}},
+        {"updates", Lingmo::I18n::trNoop("Updates"), "system-software-update-symbolic", {}},
+        {"installed", Lingmo::I18n::trNoop("Installed"), "applications-system-symbolic", {}},
+    };
+    return values;
+}
+
+const Section* sectionById(const std::string& id)
+{
+    for (const Section& section : sections())
+        if (id == section.id) return &section;
+    return nullptr;
+}
+
+std::vector<std::string> allCategoryKeys()
+{
+    std::vector<std::string> keys;
+    for (const Category& category : categories())
+        if (*category.key) keys.emplace_back(category.key);
+    return keys;
+}
+
+// “query” 的结果 / “query” results.
+std::string resultsTitle(const std::string& query)
+{
+    if (query.empty()) return tr("Search results");
+    return std::string("\u201c") + query + "\u201d" + tr(" results");
+}
+
+// Appends a failed install's diagnostics to the store's log, so the user can
+// inspect why an installation failed. The file lives in the cache directory,
+// the store's own space.
+void logInstallFailure(const std::string& package, const std::string& detail)
+{
+    try {
+        const std::filesystem::path directory =
+            std::filesystem::path(Lingmo::base::paths::cacheHome()) / "lingmo-appstore";
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (error) return;
+        std::ofstream log(directory / "install.log", std::ios::app);
+        if (!log) return;
+        const std::time_t now = std::time(nullptr);
+        char stamp[32];
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+        log << "[" << stamp << "] " << package << ": " << (detail.empty() ? std::string{"failed"} : detail) << "\n";
+    } catch (...) {
     }
-    if (!app.website.empty()) result = tr("Website: ") + app.website + "\n\n" + result;
-    if (!app.tags.empty()) result += "\n\n" + tr("Tags: ") + app.tags;
-    return result;
 }
 
-std::filesystem::path safeCachePath(const std::filesystem::path& directory, const std::string& name, const char* suffix)
+// The same application is often published by more than one catalog: keep the
+// entry that came first and fold the other origins into it.
+void mergeByPackage(std::vector<App>& apps)
 {
-    std::string safe;
-    for (unsigned char c : name) safe += std::isalnum(c) || c == '-' || c == '_' ? char(c) : '_';
-    return directory / (safe + suffix);
+    std::map<std::string, size_t> seen;
+    std::vector<App> merged;
+    merged.reserve(apps.size());
+    for (App& app : apps) {
+        const auto found = seen.find(app.package);
+        if (found == seen.end()) {
+            seen.emplace(app.package, merged.size());
+            merged.push_back(std::move(app));
+            continue;
+        }
+        App& kept = merged[found->second];
+        for (const Source source : app.sources)
+            if (std::find(kept.sources.begin(), kept.sources.end(), source) == kept.sources.end())
+                kept.sources.push_back(source);
+        if (kept.version.empty()) kept.version = app.version;
+        if (kept.description.empty()) kept.description = app.description;
+        if (kept.iconUrl.empty()) kept.iconUrl = app.iconUrl;
+    }
+    apps = std::move(merged);
 }
 
-std::string iconUrlFor(const std::string& server, const App& app)
-{
-    if (app.iconUrl.starts_with("https://") || app.iconUrl.starts_with("http://")) return app.iconUrl;
-    return appIconUrl(server, app);
-}
-}
+} // namespace
 
-class AppHeaderContent final : public View
+// SidebarPane
+
+// The title bar's own content: the local menu button at the sidebar's edge,
+// the rest of the bar left for dragging and the window controls.
+class HeaderContent final : public View
 {
 public:
-    explicit AppHeaderContent(std::function<void(View*)> openMenu)
-        : m_appTitle(addChild<Label>(tr("App Store")))
-        , m_pageTitle(addChild<Label>(tr("Discover applications")))
-        , m_menu(addChild<HeaderButton>("menu", 32))
+    explicit HeaderContent(std::function<void(View*)> openMenu)
+        : m_menu(addChild<HeaderButton>("menu", 30))
+        , m_openMenu(std::move(openMenu))
     {
-        m_appTitle->setName("windowTitle");
-        m_appTitle->setFontSize(16);
-        m_appTitle->setVerticallyCentered(true);
-        m_pageTitle->setName("pageTitle");
-        m_pageTitle->setFontSize(13 * 4.0 / 3.0);
-        m_pageTitle->setElide(Label::Elide::Right);
+        m_menu->setGlyph("menu", 16);
         m_menu->setToolTip(tr("Application menu"));
-        m_menu->onClicked = [this, openMenu = std::move(openMenu)] { openMenu(m_menu); };
+        m_menu->onClicked = [this] {
+            if (m_openMenu) m_openMenu(m_menu);
+        };
     }
 
-    void setPageTitle(std::string title) { m_pageTitle->setText(std::move(title)); }
-    void setMenuVisible(bool visible) { m_menu->setVisible(visible); requestLayout(); }
+    void setMenuVisible(bool visible)
+    {
+        m_menu->setVisible(visible);
+        requestLayout();
+    }
+
+    HeaderButton* menuButton() const { return m_menu; }
 
 protected:
     void layout() override
     {
-        const Theme& theme = Theme::current();
-        const Window* owner = window();
-        const double scale = owner ? owner->scale() : 1;
-        const auto snap = [scale](double value) { return std::round(value * scale) / scale; };
-        const double titleBaselineHeight = 40 + 12;
-        const double titleLeft = 12 + 8;
-        const double titleY = theme.smallSpacing;
-        const double titleHeight = titleBaselineHeight - theme.smallSpacing - 12;
-        m_appTitle->setColor(owner && !owner->isActive() ? theme.disabledText : theme.text);
-        m_appTitle->setGeometry({titleLeft, titleY, std::max(0.0, kSidebarWidth - 2 * titleLeft - 44), titleHeight});
-        m_menu->setGeometry({kSidebarWidth - 12 - 32, snap((kHeaderHeight - 32) / 2), 32, 32});
-
-        const double baseline = m_appTitle->geometry().y + m_appTitle->baselineOffset() - 1;
-        const double pageTop = snap(baseline - m_pageTitle->baselineOffset());
-        const double pageLeft = kSidebarWidth + theme.smallSpacing * 1.5;
-        m_pageTitle->setColor(owner && !owner->isActive() ? theme.disabledText : theme.text);
-        m_pageTitle->setGeometry({pageLeft, pageTop, std::max(0.0, geometry().width - pageLeft - theme.smallSpacing),
-                                  m_pageTitle->sizeHint().height});
+        m_menu->setGeometry({kSidebarWidth - 44, std::round((localRect().height - 30) / 2), 30, 30});
     }
 
 private:
-    Label* m_appTitle;
-    Label* m_pageTitle;
     HeaderButton* m_menu;
+    std::function<void(View*)> m_openMenu;
 };
 
-class NavigationRow final : public View
+class SidebarPane final : public View
 {
 public:
-    NavigationRow(std::string iconName, std::string title)
-        : m_icon(addChild<ThemeIcon>(std::move(iconName), 19)), m_title(addChild<Label>(std::move(title)))
+    explicit SidebarPane(std::function<void(const std::string&)> activated)
+        : m_appName(addChild<Label>(tr("App Store")))
+        , m_search(addChild<SearchField>(tr("Search")))
+        , m_list(addChild<SidebarList>())
+        , m_activated(std::move(activated))
     {
-        m_title->setFontSize(13);
-        m_title->setWeight(500);
-        setCursorShape(CursorShape::Pointer);
-    }
-    void setSelected(bool selected) { m_selected = selected; requestPaint(); }
-    std::function<void()> onClicked;
-    bool acceptsPointer() const override { return true; }
-protected:
-    void layout() override
-    {
-        const RectF r = localRect();
-        m_icon->setGeometry({16, (r.height - 19) / 2, 19, 19});
-        const SizeF text = m_title->sizeHint();
-        m_title->setGeometry({48, (r.height - text.height) / 2, std::max(0.0, r.width - 60), text.height});
-    }
-    void paint(Painter& painter) override
-    {
-        const auto& theme = Theme::current();
-        const RectF r = localRect().adjusted(9, 2, -9, -2);
-        if (m_selected) {
-            painter.fillRoundedRect(r, 9, theme.highlight.withAlpha(theme.darkMode ? 0.23 : 0.13), themeCorners());
-            painter.fillRoundedRect({r.x, r.y + 8, 3, r.height - 16}, 1.5, theme.highlight);
-        } else if (m_hovered) {
-            painter.fillRoundedRect(r, 9, theme.text.withAlpha(0.055), themeCorners());
-        }
-    }
-    void pointerEnter() override { m_hovered = true; requestPaint(); }
-    void pointerLeave() override { m_hovered = false; m_pressed = false; requestPaint(); }
-    void pointerPress(const PointerEvent& e) override { m_pressed = e.button == MouseButton::Left; }
-    void pointerRelease(const PointerEvent& e) override
-    {
-        if (m_pressed && e.button == MouseButton::Left && localRect().contains(e.position) && onClicked) onClicked();
-        m_pressed = false;
-    }
-private:
-    ThemeIcon* m_icon;
-    Label* m_title;
-    bool m_selected = false;
-    bool m_hovered = false;
-    bool m_pressed = false;
-};
+        setName("sidebarPane");
+        m_appName->setName("windowTitle");
+        m_appName->setFontSize(15);
+        m_appName->setWeight(650);
+        m_appName->setColor(ColorRecipe(ColorId::Text));
+        m_search->setName("sidebarSearch");
+        m_search->setFrameVisible(true);
+        m_list->setName("sidebarNavigation");
 
-class MetadataStrip final : public View
-{
-public:
-    MetadataStrip()
-    {
-        static const char* labels[] = {"Version", "Size", "Category", "Updated", "Developer"};
-        for (const char* label : labels) {
-            auto* title = addChild<Label>(tr(label));
-            auto* value = addChild<Label>();
-            title->setName("metadataLabel");
-            value->setName("metadataValue");
-            title->setFontSize(12);
-            title->setColor(ColorRecipe(ColorId::DisabledText));
-            title->setTextAlignment(Label::TextAlignment::Center);
-            value->setFontSize(14);
-            value->setWeight(550);
-            value->setTextAlignment(Label::TextAlignment::Center);
-            value->setElide(Label::Elide::Right);
-            m_titles.push_back(title);
-            m_values.push_back(value);
-        }
-    }
-
-    void setValues(const App& app)
-    {
-        const auto category = std::find_if(categories().begin(), categories().end(), [&](const Category& item) {
-            return app.category == item.key;
-        });
-        const std::string categoryName = category == categories().end() ? app.category : tr(category->title);
-        const std::string developer = app.author.empty() ? app.contributor : app.author;
-        const std::string values[] = {app.version, app.size, categoryName, app.updated, developer};
-        for (size_t i = 0; i < m_values.size(); ++i) m_values[i]->setText(values[i].empty() ? tr("Not available") : values[i]);
-    }
-
-protected:
-    void layout() override
-    {
-        const RectF r = localRect();
-        const double columnWidth = r.width / double(m_titles.size());
-        for (size_t i = 0; i < m_titles.size(); ++i) {
-            const double left = columnWidth * i + 6;
-            const double width = std::max(0.0, columnWidth - 12);
-            m_titles[i]->setGeometry({left, 13, width, 18});
-            m_values[i]->setGeometry({left, 36, width, 23});
-        }
-    }
-    void paint(Painter& painter) override
-    {
-        const Theme& theme = Theme::current();
-        painter.drawHorizontalLine(0, 0, localRect().width, theme.text.withAlpha(0.1), painter.borderWidth(1));
-        const double step = localRect().width / double(m_titles.size());
-        for (size_t i = 1; i < m_titles.size(); ++i)
-            painter.drawVerticalLine(step * i, 12, localRect().height - 24, theme.text.withAlpha(0.1), painter.borderWidth(1));
-    }
-
-private:
-    std::vector<Label*> m_titles;
-    std::vector<Label*> m_values;
-};
-
-class CardText final : public Button
-{
-public:
-    using Button::Button;
-    void forceLayout() { layout(); }
-protected:
-    void layout() override { Button::layout(); }
-    void paint(Painter&) override {}
-};
-
-class CardImage final : public ImageView
-{
-public:
-    void forceLayout() { layout(); }
-};
-
-class AppRow final : public View
-{
-public:
-    explicit AppRow(CatalogClient& client)
-        : m_client(client), m_icon(addChild<CardImage>()), m_fallbackIcon(addChild<ThemeIcon>("applications-other", 52)),
-          m_title(addChild<CardText>()), m_subtitle(addChild<CardText>()),
-          m_install(addChild<Button>(tr("Install")))
-    {
-        m_icon->setFillMode(ImageView::FillMode::PreserveAspectFit);
-        m_icon->setCornerRadius(10);
-        setCursorShape(CursorShape::Pointer);
-    }
-    void bind(const App& app, std::function<void()> clicked)
-    {
-        m_app = app;
-        m_clicked = std::move(clicked);
-        m_title->setText(app.name.empty() ? app.package : app.name);
-        m_subtitle->setText(app.description.empty() ? app.package : app.description);
-        m_icon->setVisible(true);
-        m_fallbackIcon->setVisible(true);
-        m_title->setVisible(true);
-        m_subtitle->setVisible(true);
-        m_install->setVisible(true);
-        m_install->onClicked = m_clicked;
-        m_title->onClicked = m_clicked;
-        m_subtitle->onClicked = m_clicked;
-        setName("applicationCard");
-        m_icon->setSource({});
-        loadIcon(app);
-        // Spark Store resolves the display fields from app.json before it
-        // requests icon.png. This also handles catalog entries represented by
-        // a route path rather than a complete package record.
-        const auto requested = app;
-        m_client.get(appInfoUrl(defaultServerUrl(), requested), [this, requested](bool ok, std::string body, std::string) {
-            if (!ok || m_app.package != requested.package || m_app.category != requested.category) return;
-            const auto json = Lingmo::base::json::Value::parse(body);
-            if (!json) return;
-            m_app = parseAppInfo(*json, requested);
-            m_title->setText(m_app.name.empty() ? m_app.package : m_app.name);
-            m_subtitle->setText(m_app.description.empty() ? m_app.package : m_app.description);
-            loadIcon(m_app);
-            if (window()) window()->requestLayout();
-            requestPaint();
-        });
-        layout();
-        m_title->forceLayout();
-        m_subtitle->forceLayout();
-        m_icon->forceLayout();
-        if (window()) window()->requestLayout();
-        requestPaint();
-    }
-    ~AppRow() override { m_alive.reset(); }
-    bool acceptsPointer() const override { return true; }
-protected:
-    void layout() override
-    {
-        const RectF r = localRect();
-        m_icon->setGeometry({18, (r.height - 64) / 2, 64, 64});
-        m_fallbackIcon->setGeometry({24, (r.height - 52) / 2, 52, 52});
-        const double textX = 98;
-        const double width = std::max(0.0, r.width - textX - 104);
-        m_title->setGeometry({textX, 18, width, 28});
-        m_subtitle->setGeometry({textX, 48, width, 40});
-        m_install->setGeometry({std::max(textX, r.width - 86), (r.height - 34) / 2, 70, 34});
-    }
-    void paint(Painter& painter) override
-    {
-        const auto& theme = Theme::current();
-        painter.fillRoundedRect(localRect().adjusted(2, 2, -2, -2), 14,
-                                m_hovered ? theme.highlight.withAlpha(0.10) : theme.background, themeCorners());
-        painter.drawRoundedRect(localRect().adjusted(2, 2, -2, -2), {14, 0, themeCorners()}, Color{0, 0, 0, 0},
-                               painter.borderWidth(1), theme.text.withAlpha(0.08));
-        // Keep a readable card state even while image/text children are being
-        // rebound by the virtualized list.
-    }
-    void pointerEnter() override { m_hovered = true; requestPaint(); }
-    void pointerLeave() override { m_hovered = false; m_pressed = false; requestPaint(); }
-    void pointerPress(const PointerEvent& e) override { m_pressed = e.button == MouseButton::Left; }
-    void pointerRelease(const PointerEvent& e) override
-    {
-        if (m_pressed && e.button == MouseButton::Left && localRect().contains(e.position) && m_clicked) m_clicked();
-        m_pressed = false;
-    }
-private:
-    void loadIcon(const App& app)
-    {
-        const auto path = safeCachePath(m_client.cacheDirectory() / "icons", app.package, ".png");
-        if (std::filesystem::exists(path)) {
-            m_icon->setSource(path.string());
-            m_fallbackIcon->setVisible(false);
-            return;
-        }
-        const auto weak = std::weak_ptr<int>(m_alive);
-        m_client.download(iconUrlFor(defaultServerUrl(), app), path,
-            [this, weak, package = app.package, path](bool ok, std::string, std::string) {
-                if (ok && !weak.expired() && m_app.package == package) {
-                    m_icon->setSource(path.string());
-                    m_fallbackIcon->setVisible(false);
-                    if (window()) window()->requestLayout();
-                }
-            });
-    }
-
-    CatalogClient& m_client;
-    CardImage* m_icon;
-    ThemeIcon* m_fallbackIcon;
-    CardText* m_title;
-    CardText* m_subtitle;
-    Button* m_install;
-    App m_app;
-    std::function<void()> m_clicked;
-    std::shared_ptr<int> m_alive = std::make_shared<int>(0);
-    bool m_hovered = false;
-    bool m_pressed = false;
-};
-
-class AppGridRow final : public View
-{
-public:
-    explicit AppGridRow(CatalogClient& client)
-        : m_cells{addChild<AppRow>(client), addChild<AppRow>(client), addChild<AppRow>(client),
-                   addChild<AppRow>(client), addChild<AppRow>(client), addChild<AppRow>(client)} {}
-    void bind(const std::vector<App>& apps, size_t row, size_t columns, std::function<void(const App&)> open)
-    {
-        m_columns = columns;
-        layout();
-        for (size_t i = 0; i < m_cells.size(); ++i) {
-            const size_t index = row * columns + i;
-            m_cells[i]->setVisible(i < columns && index < apps.size());
-            if (i < columns && index < apps.size()) {
-                App app = apps[index];
-                m_cells[i]->bind(app, [open, app = std::move(app)] { open(app); });
+        std::vector<SidebarList::Entry> entries;
+        for (const Section& section : sections()) entries.push_back({section.id, tr(section.title), section.icon});
+        m_list->setEntries(std::move(entries));
+        // The entries' own glyph in the theme's colour, not the SDK's tile; and
+        // no tooltip, as the label is always in view.
+        for (const auto& child : m_list->children()) {
+            if (auto* item = dynamic_cast<SidebarItem*>(child.get())) {
+                item->setIconBackgroundVisible(false);
+                item->setToolTip({});
             }
         }
-        requestPaint();
+        m_list->onActivated = [this](const std::string& id) {
+            if (m_activated) m_activated(id);
+        };
     }
-protected:
-    void layout() override
-    {
-        const double gap = 14;
-        const double cell = (localRect().width - gap * (m_columns - 1)) / m_columns;
-        for (size_t i = 0; i < m_cells.size(); ++i)
-            m_cells[i]->setGeometry({i * (cell + gap), 0, cell, localRect().height});
-    }
-private:
-    std::array<AppRow*, 6> m_cells;
-    size_t m_columns = 1;
-};
 
-class InstalledRow final : public View
-{
-public:
-    explicit InstalledRow(AppWindow& owner)
-        : m_owner(owner), m_icon(addChild<ThemeIcon>("application-x-executable", 38)),
-          m_title(addChild<Label>()), m_meta(addChild<Label>()), m_remove(addChild<Button>(tr("Uninstall")))
-    {
-        m_title->setFontSize(14);
-        m_title->setWeight(550);
-        m_meta->setFontSize(12);
-        m_meta->setColor(ColorRecipe(ColorId::DisabledText));
-        m_meta->setElide(Label::Elide::Right);
-    }
-    void bind(std::string package, std::string name, std::string size, std::string icon)
-    {
-        m_package = std::move(package);
-        m_title->setText(name.empty() ? m_package : std::move(name));
-        m_meta->setText(std::move(size) + "  |  " + m_package);
-        if (!icon.empty()) m_icon->setIconName(std::move(icon));
-        m_remove->onClicked = [this, package = m_package] { m_owner.uninstallPackage(package); };
-    }
+    SearchField* search() const { return m_search; }
+    SidebarList* list() const { return m_list; }
+
+    void setCurrent(const std::string& id) { m_list->setCurrent(id); }
+
+    void setSearchText(std::string text) { m_search->setText(std::move(text)); }
+    std::string searchText() const { return m_search->text(); }
+
 protected:
     void layout() override
     {
         const RectF r = localRect();
-        m_icon->setGeometry({4, (r.height - 38) / 2, 38, 38});
-        m_remove->setGeometry({std::max(0.0, r.width - 92), (r.height - 32) / 2, 82, 32});
-        const double textWidth = std::max(0.0, r.width - 160);
-        m_title->setGeometry({56, 14, textWidth, 21});
-        m_meta->setGeometry({56, 38, textWidth, 18});
+        const double inset = 22;
+        m_appName->setGeometry({inset, 16, std::max(0.0, r.width - 2 * inset), 22});
+        m_search->setGeometry({14, 52, std::max(0.0, r.width - 28), 30});
+        const double navTop = 96;
+        const double listWidth = std::max(0.0, r.width - 20);
+        m_list->setGeometry({10, navTop, listWidth, m_list->heightForWidth(listWidth)});
     }
-    void paint(Painter& painter) override
-    {
-        painter.drawHorizontalLine(56, localRect().height - 1, std::max(0.0, localRect().width - 64),
-                                   Theme::current().text.withAlpha(0.08), painter.borderWidth(1));
-    }
+
 private:
-    AppWindow& m_owner;
-    ThemeIcon* m_icon;
-    Label* m_title;
-    Label* m_meta;
-    Button* m_remove;
-    std::string m_package;
+    Label* m_appName;
+    SearchField* m_search;
+    SidebarList* m_list;
+    std::function<void(const std::string&)> m_activated;
 };
 
-class FeatureTile final : public View
+// Root
+
+// One running transfer in the title bar's bubble: the application's name and
+// its progress, a spinner while it is still being requested.
+class TransferRow final : public View
 {
 public:
-    FeatureTile(std::string title, std::string subtitle, std::string icon, std::function<void()> clicked)
-        : m_title(addChild<Label>(std::move(title))), m_subtitle(addChild<Label>(std::move(subtitle))),
-          m_icon(addChild<ThemeIcon>(std::move(icon), 52)), m_clicked(std::move(clicked))
+    TransferRow(std::string name)
+        : m_name(addChild<Label>(std::move(name)))
+        , m_spinner(addChild<BusyIndicator>())
+        , m_bar(addChild<ProgressBar>())
     {
-        m_title->setFontSize(23);
-        m_title->setWeight(650);
-        m_subtitle->setFontSize(14);
-        m_subtitle->setColor(ColorRecipe(ColorId::DisabledText));
-        setCursorShape(CursorShape::Pointer);
+        m_name->setElide(Label::Elide::Right);
+        m_name->setFontSize(13);
+        m_spinner->setVisible(false);
+        m_bar->setValue(0);
     }
-    bool acceptsPointer() const override { return true; }
+
+    void setNameText(std::string name) { m_name->setText(std::move(name)); }
+    void setBusy(bool busy)
+    {
+        m_spinner->setRunning(busy);
+        m_spinner->setVisible(busy);
+        m_bar->setVisible(!busy);
+        m_bar->setIndeterminate(busy);
+        requestLayout();
+    }
+    void setProgress(double progress) { m_bar->setValue(progress); }
+
+    SizeF sizeHint() const override { return {220, 44}; }
+
 protected:
     void layout() override
     {
-        const auto r = localRect();
-        m_title->setGeometry({24, 28, std::max(0.0, r.width - 112), 34});
-        m_subtitle->setGeometry({24, 68, std::max(0.0, r.width - 112), 42});
-        m_icon->setGeometry({std::max(0.0, r.width - 82), (r.height - 52) / 2, 52, 52});
+        const RectF r = localRect();
+        m_name->setGeometry({12, 4, r.width - 24, 18});
+        if (m_spinner->isVisible()) m_spinner->setGeometry({12, 24, 16, 16});
+        else m_bar->setGeometry({12, 26, r.width - 24, 4});
     }
-    void paint(Painter& painter) override
-    {
-        const auto& theme = Theme::current();
-        painter.fillRoundedRect(localRect().adjusted(0, 0, -1, -1), 10,
-                                theme.darkMode ? theme.background.lighter(1.16) : theme.highlight.withAlpha(0.12), themeCorners());
-    }
-    void pointerRelease(const PointerEvent& event) override
-    {
-        if (event.button == MouseButton::Left && localRect().contains(event.position) && m_clicked) m_clicked();
-    }
+
 private:
-    Label* m_title;
-    Label* m_subtitle;
-    ThemeIcon* m_icon;
-    std::function<void()> m_clicked;
+    Label* m_name;
+    BusyIndicator* m_spinner;
+    ProgressBar* m_bar;
 };
 
-class InstalledPairRow final : public View
+// The transfers bubble's body: a fixed-size plate that reports its size, so
+// the popup sizes itself to it even when it only carries a single empty label.
+class TransfersBody final : public View
 {
 public:
-    explicit InstalledPairRow(AppWindow& owner)
-        : m_left(addChild<InstalledRow>(owner)), m_right(addChild<InstalledRow>(owner)) {}
-    void bind(const std::vector<InstalledApp>& apps, size_t row)
+    void setBodySize(SizeF size)
     {
-        const size_t left = row * 2;
-        m_left->setVisible(left < apps.size());
-        if (left < apps.size()) m_left->bind(apps[left].package, apps[left].name, apps[left].size, apps[left].icon);
-        m_right->setVisible(left + 1 < apps.size());
-        if (left + 1 < apps.size()) m_right->bind(apps[left + 1].package, apps[left + 1].name, apps[left + 1].size, apps[left + 1].icon);
+        m_size = size;
+        requestLayout();
     }
-protected:
-    void layout() override
+
+    SizeF sizeHint() const override { return m_size; }
+    double heightForWidth(double width) const override
     {
-        const double half = localRect().width / 2;
-        m_left->setGeometry({0, 0, half - 12, localRect().height});
-        m_right->setGeometry({half + 12, 0, half - 12, localRect().height});
+        (void)width;
+        return m_size.height;
     }
+
 private:
-    InstalledRow* m_left;
-    InstalledRow* m_right;
+    SizeF m_size;
 };
 
 class AppWindow::Root final : public View
 {
 public:
     explicit Root(AppWindow& owner)
-        : m_owner(owner), m_sidebar(addChild<View>()), m_content(addChild<View>()),
-          m_windowHeader(addChild<WindowHeader>(kHeaderHeight)),
-          m_headerContent(m_windowHeader->setContent<AppHeaderContent>([&owner](View* anchor) { owner.showMenu(anchor); })),
-          m_search(m_content->addChild<SearchField>(tr("Search applications"))),
-          m_refresh(m_content->addChild<HeaderButton>("refresh", 30)),
-          m_status(m_content->addChild<Label>()), m_featureLeft(m_content->addChild<FeatureTile>(tr("Discover applications"), tr("Browse popular applications"), "starred", [&owner] { owner.refresh(); })),
-          m_featureRight(m_content->addChild<FeatureTile>(tr("Explore the catalog"), tr("Find tools for work and everyday use"), "applications-other", [&owner] { owner.refresh(); })),
-          m_list(m_content->addChild<ListView>()), m_managementTabs(m_content->addChild<TabBar>(std::vector<std::string>{tr("Uninstall applications"), tr("Speed settings")})),
-          m_installedCount(m_content->addChild<Label>()), m_installedList(m_content->addChild<ListView>()),
-          m_speedHeading(m_content->addChild<Label>(tr("Download source"))), m_speedText(m_content->addChild<Label>()),
-          m_speedRefresh(m_content->addChild<Button>(tr("Refresh catalog"))),
-          m_detailBack(m_content->addChild<Button>(tr("Back to results"))),
-          m_detailIcon(m_content->addChild<ImageView>()), m_detailTitle(m_content->addChild<Label>()),
-          m_detailSubtitle(m_content->addChild<Label>()), m_detailMeta(m_content->addChild<Label>()),
-          m_metadataStrip(m_content->addChild<MetadataStrip>()),
-          m_screenshotScroll(m_content->addChild<ScrollView>()),
-          m_screenshotRow(m_screenshotScroll->setContent<Row>()),
-          m_infoHeading(m_content->addChild<Label>(tr("Application information"))),
-          m_detailText(m_content->addChild<Label>()), m_install(m_content->addChild<Button>(tr("Install"))),
-          m_installStatus(m_content->addChild<Label>())
+        : m_owner(owner)
+        , m_sidebar(addChild<SidebarPane>([this](const std::string& id) {
+            if (onSectionActivated) onSectionActivated(id);
+        }))
+        , m_content(addChild<View>())
+        , m_windowHeader(addChild<WindowHeader>(kHeaderHeight))
+        , m_headerContent(m_windowHeader->setContent<HeaderContent>([this](View* anchor) {
+            if (onMenu) onMenu(anchor);
+        }))
+        // The title bar owns the pointer over the whole header, so the buttons
+        // that live on it are its siblings above it, not the content's below:
+        // a press on the plate must reach the button, not start a window move.
+        , m_headerOverlay(addChild<View>())
+        , m_navigation(m_headerOverlay->addChild<NavigationButtons>(30, 16))
+        , m_title(m_headerOverlay->addChild<Label>())
+        , m_downloads(m_headerOverlay->addChild<DownloadsButton>())
+        , m_refresh(m_headerOverlay->addChild<HeaderButton>(std::string{}, 30))
+        , m_discover(m_content->addChild<DiscoverPage>(owner.m_client))
+        , m_browse(m_content->addChild<BrowsePage>(owner.m_client))
+        , m_categories(m_content->addChild<CategoriesPage>(owner.m_client))
+        , m_results(m_content->addChild<ResultsPage>(owner.m_client))
+        , m_detail(m_content->addChild<DetailPage>(owner.m_client))
+        , m_installed(m_content->addChild<InstalledPage>())
+        , m_updatesPage(m_content->addChild<UpdatesPage>())
     {
+        setName("root");
         m_windowHeader->setName("windowHeader");
-        m_search->setFrameVisible(true);
-        m_refresh->setToolTip(tr("Refresh applications"));
-        m_refresh->onClicked = [&owner] { owner.refresh(); };
-        m_list->setRowHeight(112);
-        m_list->setMargins({4, 4, 4, 4});
-        m_featureLeft->setName("homeFeatureLeft");
-        m_featureRight->setName("homeFeatureRight");
-        m_managementTabs->setContentHeight(38);
-        m_installedCount->setFontSize(17);
-        m_installedCount->setWeight(600);
-        m_installedList->setRowHeight(82);
-        m_installedList->setMargins({4, 4, 4, 4});
-        m_installedList->createItem = [&owner] { return std::make_unique<InstalledPairRow>(owner); };
-        m_installedList->bindItem = [&owner](View* item, size_t row) {
-            static_cast<InstalledPairRow*>(item)->bind(owner.m_installedApps, row);
-        };
-        m_managementTabs->onCurrentChanged = [this](int index) {
-            m_speedPage = index == 1;
-            updateManagementVisibility();
-        };
-        m_speedHeading->setFontSize(18);
-        m_speedHeading->setWeight(600);
-        m_speedText->setFontSize(13);
-        m_speedText->setColor(ColorRecipe(ColorId::DisabledText));
-        m_speedText->setText(tr("Current Spark Store mirror: ") + defaultServerUrl());
-        m_speedRefresh->setVisible(false);
-        m_list->createItem = [&owner] { return std::make_unique<AppGridRow>(owner.m_client); };
-        m_list->bindItem = [&owner, this](View* item, size_t row) {
-            static_cast<AppGridRow*>(item)->bind(owner.m_visibleApps, row, m_gridColumns,
-                                                 [&owner](const App& app) { owner.openApp(app); });
-        };
-        m_search->onTextChanged = [this, &owner] { owner.applySearch(m_search->text()); };
-        m_search->onAccepted = [this, &owner] { owner.searchAll(m_search->text()); };
-        m_detailBack->onClicked = [this] { showList(); };
-        m_detailIcon->setFillMode(ImageView::FillMode::PreserveAspectFit);
-        m_detailIcon->setCornerRadius(18);
-        m_detailTitle->setFontSize(25);
-        m_detailTitle->setWeight(650);
-        m_detailSubtitle->setFontSize(13);
-        m_detailSubtitle->setColor(ColorRecipe(ColorId::DisabledText));
-        m_detailMeta->setFontSize(12);
-        m_detailMeta->setColor(ColorRecipe(ColorId::DisabledText));
-        m_detailMeta->setWrap(true);
-        m_metadataStrip->setName("applicationMetadata");
-        m_screenshotScroll->setScrollDirections(true, false);
-        m_screenshotScroll->setVerticalBarPolicy(ScrollView::BarPolicy::AlwaysOff);
-        m_screenshotRow->setSpacing(12);
-        m_infoHeading->setFontSize(19);
-        m_infoHeading->setWeight(600);
-        m_detailText->setWrap(true);
-        m_detailText->setColor(ColorRecipe(ColorId::Text));
-        m_install->onClicked = [&owner] { owner.installCurrentApp(); };
-        for (const Category& category : categories()) {
-            auto* row = m_sidebar->addChild<NavigationRow>(category.icon, tr(category.title));
-            m_navRows.push_back(row);
-            const std::string key = category.key;
-            row->onClicked = [&owner, this, key] { setCurrentCategory(key); owner.loadCategory(key); };
-        }
-        m_manageRow = m_sidebar->addChild<NavigationRow>("system-software-install", tr("Application management"));
-        m_manageRow->setName("applicationManagementNavigation");
-        m_manageRow->onClicked = [&owner] { owner.openManagement(); };
-        m_navRows.front()->setSelected(true);
         m_windowHeader->setButtonMargin(4);
         m_windowHeader->setButtonsCentered(true);
-        m_detailBack->setVisible(false);
-        m_detailIcon->setVisible(false);
-        m_detailTitle->setVisible(false);
-        m_detailSubtitle->setVisible(false);
-        m_detailMeta->setVisible(false);
-        m_metadataStrip->setVisible(false);
-        m_screenshotScroll->setVisible(false);
-        m_infoHeading->setVisible(false);
-        m_detailText->setVisible(false);
-        m_install->setVisible(false);
-        m_installStatus->setVisible(false);
-        m_featureLeft->setVisible(false);
-        m_featureRight->setVisible(false);
-        m_managementTabs->setVisible(false);
-        m_installedCount->setVisible(false);
-        m_installedList->setVisible(false);
-        m_speedHeading->setVisible(false);
-        m_speedText->setVisible(false);
-        m_speedRefresh->setVisible(false);
-        m_list->setName("applicationList");
-        m_sidebar->setName("glassSidebar");
-        m_content->setName("opaqueContent");
+        m_content->setName("contentPane");
+        m_headerOverlay->setName("headerOverlay");
+
+        // Back and forward share one plate, the way the settings window's
+        // header carries them: one control, not two.
+        m_navigation->setName("navigationButtons");
+        m_navigation->back()->setName("backButton");
+        m_navigation->back()->setToolTip(tr("Back"));
+        m_navigation->back()->onClicked = [this] {
+            if (onBack) onBack();
+        };
+        m_navigation->forward()->setName("forwardButton");
+        m_navigation->forward()->setToolTip(tr("Forward"));
+        m_navigation->forward()->onClicked = [this] {
+            if (onForward) onForward();
+        };
+        m_title->setName("pageTitle");
+        m_title->setFontSize(26);
+        m_title->setWeight(650);
+        m_title->setElide(Label::Elide::Right);
+        m_refresh->setName("refreshButton");
+        m_refresh->setGlyph("refresh", 16);
+        m_refresh->setToolTip(tr("Refresh applications"));
+        m_refresh->onClicked = [this] {
+            if (onRefresh) onRefresh();
+        };
+        m_downloads->setName("downloadsButton");
+        m_downloads->setToolTip(tr("Downloads and installations"));
+        m_downloads->onClicked = [this] { toggleTransfers(); };
+        m_headerContent->menuButton()->setName("menuButton");
+        m_discover->onOpen = [this](const App& app) {
+            if (onOpenApp) onOpenApp(app);
+        };
+        m_browse->onOpen = [this](const App& app) {
+            if (onOpenApp) onOpenApp(app);
+        };
+        m_categories->onOpen = [this](const App& app) {
+            if (onOpenApp) onOpenApp(app);
+        };
+        m_categories->onCategory = [this](const std::string& key) {
+            if (onOpenCategory) onOpenCategory(key);
+        };
+        m_results->onOpen = [this](const App& app) {
+            if (onOpenApp) onOpenApp(app);
+        };
+        m_detail->onInstall = [this] { m_owner.installCurrentApp(); };
+        m_detail->onPause = [this] { m_owner.pauseInstall(); };
+        m_detail->onResume = [this] { m_owner.resumeInstall(); };
+        m_detail->onCancel = [this] { m_owner.cancelInstall(); };
+        m_detail->onOpen = [this] { m_owner.openCurrentApp(); };
+        m_detail->onUninstall = [this] { m_owner.uninstallCurrentApp(); };
+        m_installed->onUninstall = [this](const std::string& package, Source source) {
+            if (onUninstall) onUninstall(package, source);
+        };
+        m_installed->onOpen = [this](const InstalledApp& app) { m_owner.launchInstalled(app); };
+        m_installed->onUpdate = [this](const InstalledApp& app) { m_owner.updatePackage(app); };
+        m_updatesPage->onUpdate = [this](const InstalledApp& app) { m_owner.updatePackage(app); };
+        m_updatesPage->onUpdateAll = [this] { m_owner.updateAll(); };
+        m_updatesPage->onOpen = [this](const InstalledApp& app) { m_owner.launchInstalled(app); };
+        m_updatesPage->onRetry = [this] { m_owner.loadUpdates(); };
+        m_results->onRetry = [this] { m_owner.searchAll(m_owner.m_searchQuery); };
+
+        // The rows of every catalog page name the install state of an
+        // application, so an installed one stops offering to install.
+        const auto actionLabel = [this](const App& app) { return m_owner.installLabelFor(app); };
+        m_discover->actionLabel = actionLabel;
+        m_categories->actionLabel = actionLabel;
+        m_browse->actionLabel = actionLabel;
+        m_results->actionLabel = actionLabel;
+
+        m_rootSearch = m_sidebar->search();
+        m_rootSearch->onTextChanged = [this] {
+            m_owner.applySearch(m_rootSearch->text());
+        };
+        m_rootSearch->onAccepted = [this] {
+            m_owner.searchAll(m_rootSearch->text());
+        };
+        showOnly(m_discover);
+        setNavigation(false, false);
     }
 
-    ~Root() override { m_alive.reset(); }
+    std::function<void(const std::string&)> onSectionActivated;
+    std::function<void(const App&)> onOpenApp;
+    std::function<void(const std::string&)> onOpenCategory;
+    std::function<void()> onBack;
+    std::function<void()> onForward;
+    std::function<void()> onRefresh;
+    std::function<void(View*)> onMenu;
+    std::function<void(const std::string&, Source)> onUninstall;
 
-    void setCurrentCategory(const std::string& key)
+    void present(Page page, std::string title)
     {
-        m_managementPage = false;
-        updateManagementVisibility();
-        m_search->clear();
-        m_manageRow->setSelected(false);
-        for (size_t i = 0; i < categories().size(); ++i) m_navRows[i]->setSelected(categories()[i].key == key);
-        const auto found = std::find_if(categories().begin(), categories().end(), [&](const Category& c) { return c.key == key; });
-        m_headerContent->setPageTitle(key.empty() ? tr("Discover applications") : (found == categories().end() ? key : tr(found->title)));
-        showList();
+        m_page = page;
+        m_title->setText(std::move(title));
+        // The detail page names the application in its own header.
+        m_title->setVisible(page != Page::Detail);
+        switch (page) {
+        case Page::Discover: showOnly(m_discover); break;
+        case Page::Categories: showOnly(m_categories); break;
+        case Page::Section: showOnly(m_browse); break;
+        case Page::Results: showOnly(m_results); break;
+        case Page::Detail: showOnly(m_detail); break;
+        case Page::Installed: showOnly(m_installed); break;
+        case Page::Updates: showOnly(m_updatesPage); break;
+        }
+        requestLayout();
+        requestPaint();
     }
-    void setHeading(std::string text) { m_headerContent->setPageTitle(std::move(text)); }
 
-    void updateApps(const std::vector<App>& apps)
+    // The pair stays on the plate and dims where a direction has nowhere to go,
+    // so the header never shifts as the history grows.
+    void setNavigation(bool back, bool forward)
     {
-        m_featureLeft->setVisible(false);
-        m_featureRight->setVisible(false);
-        const size_t count = apps.size();
-        m_list->setRowCount((count + m_gridColumns - 1) / m_gridColumns);
-        m_list->reload();
+        if (m_navigation->back()->isEnabled() != back) m_navigation->back()->setEnabled(back);
+        if (m_navigation->forward()->isEnabled() != forward) m_navigation->forward()->setEnabled(forward);
+        requestPaint();
+    }
+
+    void setSidebarCurrent(const std::string& id) { m_sidebar->setCurrent(id); }
+    void setSearchText(const std::string& text) { m_sidebar->setSearchText(text); }
+    void focusSearch() { m_rootSearch->setFocus(); }
+    std::string searchText() const { return m_sidebar->searchText(); }
+
+    void setBrowseApps(Page page, const std::vector<App>& apps)
+    {
+        if (page == Page::Discover) m_discover->setApps(apps);
+        else if (page == Page::Section) m_browse->setApps(apps);
+        else if (page == Page::Categories) m_categories->setFeatured(apps);
         requestLayout();
     }
 
-    void showManagement()
+    void setStatus(Page page, const std::string& text)
     {
-        m_managementPage = true;
-        m_speedPage = false;
-        m_managementTabs->setCurrentIndex(0);
-        m_manageRow->setSelected(true);
-        for (auto* row : m_navRows) row->setSelected(false);
-        m_headerContent->setPageTitle(tr("Application management"));
-        m_search->setVisible(false); m_refresh->setVisible(false); m_status->setVisible(false);
-        m_list->setVisible(false); m_featureLeft->setVisible(false); m_featureRight->setVisible(false);
-        m_detailBack->setVisible(false); m_detailIcon->setVisible(false); m_detailTitle->setVisible(false);
-        m_detailSubtitle->setVisible(false); m_detailMeta->setVisible(false); m_detailText->setVisible(false);
-        m_metadataStrip->setVisible(false); m_screenshotScroll->setVisible(false); m_infoHeading->setVisible(false);
-        m_install->setVisible(false); m_installStatus->setVisible(false);
-        m_managementTabs->setVisible(true);
-        updateManagementVisibility();
+        if (page == Page::Discover) m_discover->setStatus(text);
+        else if (page == Page::Section) m_browse->setStatus(text);
+        else if (page == Page::Results) m_results->setStatus(text);
+    }
+
+    void setResults(const std::string& query, const std::vector<App>& apps, const std::string& status)
+    {
+        m_results->setQuery(query);
+        m_results->setApps(apps);
+        m_results->setStatus(status);
         requestLayout();
-    }
-    void updateInstalled(const std::vector<InstalledApp>& apps)
-    {
-        m_installedCount->setText(tr("Installed applications") + "  " + std::to_string(apps.size()));
-        m_installedList->setRowCount((apps.size() + 1) / 2);
-        m_installedList->reload();
-    }
-
-    void setLocalMenuVisible(bool visible) { m_headerContent->setMenuVisible(visible); }
-    std::string searchText() const { return m_search->text(); }
-
-    void showList()
-    {
-        m_managementPage = false;
-        m_manageRow->setSelected(false);
-        m_managementTabs->setVisible(false);
-        m_installedCount->setVisible(false); m_installedList->setVisible(false);
-        m_speedHeading->setVisible(false); m_speedText->setVisible(false); m_speedRefresh->setVisible(false);
-        m_detailBack->setVisible(false); m_detailIcon->setVisible(false); m_detailTitle->setVisible(false);
-        m_detailSubtitle->setVisible(false); m_detailMeta->setVisible(false); m_detailText->setVisible(false);
-        m_metadataStrip->setVisible(false);
-        m_screenshotScroll->setVisible(false);
-        m_infoHeading->setVisible(false);
-        m_install->setVisible(false); m_installStatus->setVisible(false);
-        m_search->setVisible(true); m_refresh->setVisible(true);
-        m_list->setVisible(true); m_status->setVisible(true); requestLayout();
-        updateApps(m_owner.m_visibleApps);
     }
 
     void showDetail(const App& app)
     {
-        m_headerContent->setPageTitle(app.name);
-        m_search->setVisible(false); m_refresh->setVisible(false);
-        m_list->setVisible(false); m_status->setVisible(false);
-        m_featureLeft->setVisible(false); m_featureRight->setVisible(false);
-        m_detailBack->setVisible(false); m_detailIcon->setVisible(true); m_detailTitle->setVisible(true);
-        m_detailSubtitle->setVisible(true); m_detailMeta->setVisible(false); m_detailText->setVisible(true);
-        m_metadataStrip->setVisible(true);
-        m_screenshotScroll->setVisible(!app.screenshots.empty());
-        m_infoHeading->setVisible(true);
-        m_install->setVisible(true); m_installStatus->setVisible(true);
-        m_detailTitle->setText(app.name);
-        m_detailSubtitle->setText(app.description.empty() ? app.package : app.description);
-        m_metadataStrip->setValues(app);
-        m_detailText->setText(detailText(app));
-        while (!m_screenshotRow->children().empty())
-            m_screenshotRow->takeChild(m_screenshotRow->children().back().get());
-        m_screenshotImages.clear();
-        const RectF contentBounds = m_content->localRect();
-        const double pageWidth = std::max(0.0, contentBounds.width - 2 * kPageMargin);
-        const double imageWidth = app.screenshots.size() == 1 ? std::min(400.0, pageWidth)
-                                                               : std::max(0.0, (pageWidth - 12) / 2);
-        const double imageHeight = imageWidth * 0.56;
-        const double leadingMargin = app.screenshots.size() == 1 ? (pageWidth - imageWidth) / 2 : 0;
-        m_screenshotRow->setMargins({leadingMargin, 0, 0, 0});
-        for (size_t i = 0; i < app.screenshots.size(); ++i) {
-            auto* screenshot = m_screenshotRow->addChild<ImageView>();
-            screenshot->setName("applicationScreenshot");
-            screenshot->setFillMode(ImageView::FillMode::PreserveAspectCrop);
-            screenshot->setCornerRadius(8);
-            LayoutHints screenshotHints;
-            screenshotHints.preferredWidth = imageWidth;
-            screenshotHints.preferredHeight = imageHeight;
-            screenshot->setLayoutHints(screenshotHints);
-            m_screenshotImages.push_back(screenshot);
-            const auto imagePath = safeCachePath(m_owner.m_client.cacheDirectory() / "screenshots",
-                                                  app.package + "_" + std::to_string(i + 1), ".png");
-            if (std::filesystem::exists(imagePath)) {
-                screenshot->setSource(imagePath.string());
-            } else {
-                const auto weak = std::weak_ptr<int>(m_alive);
-                const std::string url = app.screenshots[i];
-                m_owner.m_client.download(url, imagePath,
-                    [this, weak, screenshot, package = app.package, imagePath](bool ok, std::string, std::string) {
-                        if (!ok || weak.expired() || m_owner.m_currentApp.package != package) return;
-                        const auto found = std::find(m_screenshotImages.begin(), m_screenshotImages.end(), screenshot);
-                        if (found != m_screenshotImages.end()) screenshot->setSource(imagePath.string());
-                    });
-            }
-        }
-        m_detailIcon->setSource({});
-        const auto path = safeCachePath(m_owner.m_client.cacheDirectory() / "icons", app.package, ".png");
-        if (std::filesystem::exists(path)) m_detailIcon->setSource(path.string());
-        else {
-            const auto weak = std::weak_ptr<int>(m_alive);
-            m_owner.m_client.download(iconUrlFor(defaultServerUrl(), app), path,
-                [this, weak, package = app.package, path](bool ok, std::string, std::string) {
-                    if (ok && !weak.expired() && m_owner.m_currentApp.package == package) m_detailIcon->setSource(path.string());
-                });
-        }
-        m_install->setEnabled(!app.filename.empty());
+        m_detail->setApp(app, defaultServerUrl());
+        m_detail->setInstallOffer(m_owner.installModeFor(app), m_owner.installLabelFor(app));
+        refreshLibraryActions();
+        m_owner.restoreInstallStateToDetail();
+        m_detail->scrollToTop();
         requestLayout();
     }
 
-    void updateStatus(std::string text) { m_status->setText(std::move(text)); }
-    void setInstallStatus(std::string text) { m_installStatus->setText(std::move(text)); }
-    void setInstallEnabled(bool enabled) { m_install->setEnabled(enabled); }
+    void refreshLibraryActions()
+    {
+        const InstalledApp* installed = m_owner.installedAppFor(m_owner.m_currentApp.package);
+        m_detail->setLibraryActions(installed != nullptr, installed != nullptr && !installed->desktopId.empty());
+    }
+
+    // Re-reads what every catalog row offers after the installed set changed.
+    void refreshCatalogActions()
+    {
+        m_discover->refreshActions();
+        m_categories->refreshActions();
+        m_browse->refreshActions();
+        m_results->refreshActions();
+        if (m_page == Page::Detail) refreshInstallOffer();
+    }
+
+    // Re-reads the install state for the application the detail page is
+    // showing, after the installed set changed.
+    void refreshInstallOffer()
+    {
+        m_detail->setInstallOffer(m_owner.installModeFor(m_owner.m_currentApp), m_owner.installLabelFor(m_owner.m_currentApp));
+        refreshLibraryActions();
+        // setOffer clears the caption; put a running or finished install back.
+        m_owner.restoreInstallStateToDetail();
+    }
+
+    void setInstallEnabled(bool enabled) { m_detail->setInstallEnabled(enabled); }
+    void setInstallPhase(const std::string& text) { m_detail->setInstallPhase(text); }
+    void setInstallProgress(double progress) { m_detail->setInstallProgress(progress); }
+    void setInstallRunning(bool running) { m_detail->setInstallRunning(running); }
+    void setInstallPaused(bool paused) { m_detail->setInstallPaused(paused); }
+
+    // Pushes the running install's progress to the rows that show its package,
+    // across every page that has a list of applications.
+    void broadcastInstallProgress(const std::string& package, double progress)
+    {
+        m_discover->setInstallProgress(package, progress);
+        m_browse->setInstallProgress(package, progress);
+        m_categories->setInstallProgress(package, progress);
+        m_results->setInstallProgress(package, progress);
+        m_updatesPage->setProgress(package, progress);
+    }
+
+    // The title bar's transfers button: the overall progress and how many are
+    // in flight.
+    void setTransfers(double progress, int count)
+    {
+        m_downloads->setActiveCount(count);
+        m_downloads->setProgress(count > 0 ? progress : -1);
+        requestPaint();
+    }
+
+    // The transfers bubble: the running downloads and installs, each leading
+    // back to its application.
+    void toggleTransfers()
+    {
+        if (m_transfersPopup && m_transfersPopup->isOpen()) {
+            m_transfersPopup->close();
+            return;
+        }
+        if (!m_transfersPopup) m_transfersPopup = std::make_unique<DropDownPopup>();
+        const std::vector<AppWindow::Transfer> transfers = m_owner.m_transfers;
+        auto body = std::make_unique<TransfersBody>();
+        body->setName("transfersList");
+        const double rowHeight = 44;
+        if (transfers.empty()) {
+            auto* empty = body->addChild<Label>(tr("No downloads or installations in progress."));
+            empty->setFontSize(13);
+            empty->setColor(ColorRecipe(ColorId::DisabledText));
+            empty->setGeometry({12, 10, 220, 18});
+            body->setBodySize({244, 38});
+        } else {
+            double y = 6;
+            for (const AppWindow::Transfer& transfer : transfers) {
+                auto* row = body->addChild<TransferRow>(transfer.name);
+                row->setBusy(transfer.busy);
+                if (!transfer.busy) row->setProgress(transfer.progress);
+                row->setGeometry({0, y, 232, rowHeight});
+                y += rowHeight;
+            }
+            body->setBodySize({232, y + 6});
+        }
+        m_transfersPopup->setContentView(std::move(body));
+        m_transfersPopup->popupFor(m_downloads, 4);
+    }
+
+    void setInstalled(const std::vector<InstalledApp>& apps) { m_installed->setApps(apps); }
+    void setInstalledStatus(const std::string& text) { m_installed->setStatus(text); }
+    void setInstalledBusy(const std::string& package, const std::string& phase)
+    {
+        m_installed->setBusy(package, phase);
+    }
+    void setUpdates(const std::vector<InstalledApp>& apps) { m_updatesPage->setApps(apps); }
+    void setUpdatesStatus(const std::string& text) { m_updatesPage->setStatus(text); }
+    void setUpdatesRetry(bool visible) { m_updatesPage->setRetryVisible(visible); }
+    void setUpdatesBusy(bool busy) { m_updatesPage->setBusy(busy); }
+    void setResultsRetry(bool visible) { m_results->setRetryVisible(visible); }
+
+    void setLocalMenuVisible(bool visible)
+    {
+        m_headerContent->setMenuVisible(visible);
+        requestLayout();
+    }
 
 protected:
     void layout() override
@@ -779,139 +626,114 @@ protected:
         m_sidebar->setGeometry({0, 0, kSidebarWidth, r.height});
         m_content->setGeometry({kSidebarWidth, 0, std::max(0.0, r.width - kSidebarWidth), r.height});
         m_windowHeader->setGeometry({0, 0, r.width, kHeaderHeight});
-        m_manageRow->setGeometry({0, std::max(62.0, r.height - 52), kSidebarWidth, 38});
-        double navY = 108;
-        for (auto* row : m_navRows) { row->setGeometry({0, navY, kSidebarWidth, 38}); navY += 42; }
 
         const RectF c = m_content->localRect();
-        const double x = kPageMargin, width = std::max(0.0, c.width - 2 * kPageMargin);
-        const double contentTop = kHeaderHeight;
-        const size_t columns = std::clamp<size_t>(static_cast<size_t>(std::floor(width / 250.0)), 2, 6);
-        if (columns != m_gridColumns) {
-            m_gridColumns = columns;
-            m_list->setRowCount((m_owner.m_visibleApps.size() + m_gridColumns - 1) / m_gridColumns);
-            m_list->reload();
+        // The overlay shares the content's column, so the header's items sit on
+        // the same x as the pages below them.
+        m_headerOverlay->setGeometry({kSidebarWidth, 0, std::max(0.0, r.width - kSidebarWidth), kHeaderHeight});
+        // Two 30px segments; the title starts one gap after the plate.
+        const double navigationWidth = 60;
+        const double titleX = 16 + navigationWidth + 12;
+        m_navigation->setGeometry({16, 13, navigationWidth, 30});
+        // The window buttons (three, 32 px each, 4 px from the end) hold the
+        // right edge; the downloads button with its ring sits to their left,
+        // and the refresh button to its left. The title ends before them.
+        const double windowButtons = 3 * 32 + 4;
+        const double downloadsX = c.width - windowButtons - 8 - 30;
+        const double refreshX = downloadsX - 8 - 30;
+        m_downloads->setGeometry({downloadsX, 9, 30, 30});
+        m_refresh->setGeometry({refreshX, 11, 30, 30});
+        m_title->setGeometry({titleX, 12, std::max(0.0, refreshX - 8 - titleX), 34});
+
+        const double pageTop = 62;
+        const double width = std::max(0.0, c.width - 2 * kPagePadding);
+        const double height = std::max(0.0, c.height - pageTop - 20);
+        for (View* view : {static_cast<View*>(m_discover), static_cast<View*>(m_browse), static_cast<View*>(m_categories),
+                           static_cast<View*>(m_results), static_cast<View*>(m_detail), static_cast<View*>(m_installed),
+                           static_cast<View*>(m_updatesPage)})
+            view->setGeometry({kPagePadding, pageTop, width, height});
+
+        applyMaterial();
+    }
+
+    // The window's material: glass under the sidebar, solid content beside it.
+    // Applied outside the paint pass, so painting itself changes no state.
+    void applyMaterial()
+    {
+        const Theme& theme = Theme::current();
+        const bool glassAvailable = m_owner.m_window.backgroundGlassAvailable();
+        const bool active = m_owner.m_window.isActive();
+        const double scale = window() ? window()->scale() : 1;
+        if (m_glassDark && *m_glassDark == theme.darkMode && m_glassAvailable && *m_glassAvailable == glassAvailable
+            && m_windowActive && *m_windowActive == active && m_blurHeight == geometry().height && m_blurScale == scale)
+            return;
+        const double blurWidth = std::round(kSidebarWidth * scale) / scale;
+        if (glassAvailable) {
+            m_owner.m_window.setBackgroundColor(Color{0, 0, 0, 0});
+            GlassMaterial glass;
+            glass.blurSigma = 20;
+            if (theme.darkMode) {
+                glass.tintRed = glass.tintGreen = 0.18;
+                glass.tintBlue = 0.20;
+            }
+            m_owner.m_window.setBackgroundGlass(glass);
+            m_owner.m_window.setTranslucentSubpixelText(false);
+        } else {
+            m_owner.m_window.setBackgroundGlass(std::nullopt);
+            m_owner.m_window.setBackgroundColor(color(active ? ColorId::TranslucentWindowBackground
+                                                             : ColorId::TranslucentWindowBackgroundInactive));
+            m_owner.m_window.setTranslucentSubpixelText(true);
         }
-        m_search->setGeometry({x, contentTop + 26, std::max(180.0, width - 54), 38});
-        m_refresh->setGeometry({c.width - kPageMargin - 34, contentTop + 29, 30, 30});
-        m_featureLeft->setGeometry({x, contentTop + 82, 0, 0});
-        m_featureRight->setGeometry({x, contentTop + 82, 0, 0});
-        m_status->setGeometry({x, contentTop + 76, width, 28});
-        m_list->setGeometry({x - 4, contentTop + 104, width + 8,
-                             std::max(0.0, c.height - contentTop - 124)});
-        m_managementTabs->setGeometry({x, contentTop + 18, 350, 42});
-        m_installedCount->setGeometry({x, contentTop + 82, width, 28});
-        m_installedList->setGeometry({x - 4, contentTop + 118, width + 8, std::max(0.0, c.height - contentTop - 138)});
-        m_speedHeading->setGeometry({x, contentTop + 90, width, 28});
-        m_speedText->setGeometry({x, contentTop + 132, width, 44});
-        m_speedRefresh->setGeometry({x, contentTop + 190, 150, 36});
-        m_detailBack->setGeometry({x, contentTop + 12, 150, 36});
-        m_detailIcon->setGeometry({x, contentTop + 18, 76, 76});
-        const double infoX = x + 96;
-        const double actionWidth = 106;
-        const double infoWidth = std::max(0.0, width - 96 - actionWidth - 18);
-        m_detailTitle->setGeometry({infoX, contentTop + 14, infoWidth, 30});
-        m_detailSubtitle->setGeometry({infoX, contentTop + 47, infoWidth, 38});
-        m_install->setGeometry({x + width - actionWidth, contentTop + 22, actionWidth, 36});
-        m_installStatus->setGeometry({x + width - actionWidth, contentTop + 62, actionWidth, 32});
-        m_metadataStrip->setGeometry({x, contentTop + 108, width, 76});
-        const bool hasScreenshots = !m_screenshotImages.empty();
-        const double screenshotHeight = hasScreenshots
-            ? std::min(430.0, (std::max(0.0, width - (m_screenshotImages.size() == 1 ? 0.0 : 12.0))
-                                      / (m_screenshotImages.size() == 1 ? 1.0 : 2.0)) * 0.56) + 8
-            : 0;
-        const double screenshotsTop = contentTop + 206;
-        m_screenshotScroll->setGeometry({x, screenshotsTop, width, screenshotHeight});
-        const double informationTop = screenshotsTop + screenshotHeight + 26;
-        m_infoHeading->setGeometry({x, informationTop, width, 30});
-        m_detailText->setGeometry({x, informationTop + 38, width,
-                                   std::max(0.0, c.height - informationTop - 54)});
+        m_owner.m_window.setBackgroundBlur({0, 0, blurWidth, geometry().height}, theme.windowRadius);
+        m_glassDark = theme.darkMode;
+        m_glassAvailable = glassAvailable;
+        m_windowActive = active;
+        m_blurHeight = geometry().height;
+        m_blurScale = scale;
     }
 
     void paint(Painter& painter) override
     {
         const Theme& theme = Theme::current();
         const bool glassAvailable = m_owner.m_window.backgroundGlassAvailable();
-        const bool active = m_owner.m_window.isActive();
-        if (!m_glassDark || *m_glassDark != theme.darkMode || !m_glassAvailable || *m_glassAvailable != glassAvailable
-            || !m_windowActive || *m_windowActive != active
-            || m_blurHeight != geometry().height || m_blurScale != (window() ? window()->scale() : 1)) {
-            const double scale = window() ? window()->scale() : 1;
-            const double blurWidth = std::round(kSidebarWidth * scale) / scale;
-            if (glassAvailable) {
-                m_owner.m_window.setBackgroundColor(Color{0, 0, 0, 0});
-                GlassMaterial glass;
-                glass.blurSigma = 20;
-                if (theme.darkMode) {
-                    glass.tintRed = glass.tintGreen = 0.18;
-                    glass.tintBlue = 0.20;
-                }
-                m_owner.m_window.setBackgroundGlass(glass);
-                m_owner.m_window.setTranslucentSubpixelText(false);
-            } else {
-                m_owner.m_window.setBackgroundGlass(std::nullopt);
-                m_owner.m_window.setBackgroundColor(color(active ? ColorId::TranslucentWindowBackground
-                                                                 : ColorId::TranslucentWindowBackgroundInactive));
-                m_owner.m_window.setTranslucentSubpixelText(true);
-            }
-            m_owner.m_window.setBackgroundBlur({0, 0, blurWidth, geometry().height}, theme.windowRadius);
-            m_glassDark = theme.darkMode;
-            m_glassAvailable = glassAvailable;
-            m_windowActive = active;
-            m_blurHeight = geometry().height;
-            m_blurScale = scale;
-        }
-        painter.fillRect({kSidebarWidth, 0, std::max(0.0, geometry().width - kSidebarWidth), geometry().height}, theme.secondBackground);
+        painter.fillRect({kSidebarWidth, 0, std::max(0.0, geometry().width - kSidebarWidth), geometry().height},
+                         theme.secondBackground);
         const Color sidebar = theme.darkMode ? theme.background.lighter(1.5) : theme.background.darker(1.05);
         painter.fillRect({0, 0, kSidebarWidth, geometry().height}, glassAvailable ? sidebar.withAlpha(0.7) : theme.background);
-        painter.drawVerticalLine(kSidebarWidth - 1, 0, geometry().height, theme.text.withAlpha(0.07), painter.borderWidth(1));
+        painter.drawVerticalLine(kSidebarWidth - 1, 0, geometry().height, theme.text.withAlpha(0.07),
+                                 painter.borderWidth(1));
     }
 
 private:
-    void updateManagementVisibility()
+    void showOnly(View* page)
     {
-        m_installedCount->setVisible(m_managementPage && !m_speedPage);
-        m_installedList->setVisible(m_managementPage && !m_speedPage);
-        m_speedHeading->setVisible(m_managementPage && m_speedPage);
-        m_speedText->setVisible(m_managementPage && m_speedPage);
-        m_speedRefresh->setVisible(false);
+        for (View* view : {static_cast<View*>(m_discover), static_cast<View*>(m_browse), static_cast<View*>(m_categories),
+                           static_cast<View*>(m_results), static_cast<View*>(m_detail), static_cast<View*>(m_installed),
+                           static_cast<View*>(m_updatesPage)})
+            view->setVisible(view == page);
+        if (m_page != Page::Detail) requestLayout();
     }
+
     AppWindow& m_owner;
-    View* m_sidebar;
+    SidebarPane* m_sidebar;
     View* m_content;
     WindowHeader* m_windowHeader;
-    AppHeaderContent* m_headerContent;
-    SearchField* m_search;
+    HeaderContent* m_headerContent;
+    View* m_headerOverlay;
+    NavigationButtons* m_navigation;
+    Label* m_title;
+    DownloadsButton* m_downloads;
     HeaderButton* m_refresh;
-    Label* m_status;
-    FeatureTile* m_featureLeft;
-    FeatureTile* m_featureRight;
-    ListView* m_list;
-    TabBar* m_managementTabs;
-    Label* m_installedCount;
-    ListView* m_installedList;
-    Label* m_speedHeading;
-    Label* m_speedText;
-    Button* m_speedRefresh;
-    Button* m_detailBack;
-    ImageView* m_detailIcon;
-    Label* m_detailTitle;
-    Label* m_detailSubtitle;
-    Label* m_detailMeta;
-    MetadataStrip* m_metadataStrip;
-    ScrollView* m_screenshotScroll;
-    Row* m_screenshotRow;
-    std::vector<ImageView*> m_screenshotImages;
-    Label* m_infoHeading;
-    Label* m_detailText;
-    Button* m_install;
-    Label* m_installStatus;
-    std::vector<NavigationRow*> m_navRows;
-    NavigationRow* m_manageRow = nullptr;
-    bool m_managementPage = false;
-    bool m_speedPage = false;
-    size_t m_gridColumns = 2;
-    std::shared_ptr<int> m_alive = std::make_shared<int>(0);
+    DiscoverPage* m_discover;
+    BrowsePage* m_browse;
+    CategoriesPage* m_categories;
+    ResultsPage* m_results;
+    DetailPage* m_detail;
+    InstalledPage* m_installed;
+    UpdatesPage* m_updatesPage;
+    SearchField* m_rootSearch = nullptr;
+    std::unique_ptr<DropDownPopup> m_transfersPopup;
+    Page m_page = Page::Discover;
     std::optional<bool> m_glassDark;
     std::optional<bool> m_glassAvailable;
     std::optional<bool> m_windowActive;
@@ -919,18 +741,57 @@ private:
     double m_blurScale = -1;
 };
 
+// AppWindow
+
 AppWindow::AppWindow(Application& application)
-    : m_application(application), m_client(application.loop())
+    : m_application(application)
+    , m_client(application.loop())
 {
     m_window.setTitle(tr("App Store"));
-    m_window.setMinimumSize({900, 600});
-    m_window.resize({1120, 760});
+    m_window.setMinimumSize({980, 640});
+    m_window.resize({1180, 800});
     m_window.setRestoreId("lingmo-appstore");
     m_window.setTranslucentSubpixelText(false);
     m_window.addShortcut(ControlModifier, key::letter('r'), [this] { refresh(); });
-    m_window.addShortcut(ControlModifier, key::letter('q'), [this] { m_application.quit(); });
+    m_window.addShortcut(ControlModifier, key::letter('q'), [this] { quit(); });
+    m_window.addShortcut(ControlModifier, key::letter('f'), [this] {
+        if (m_root) m_root->focusSearch();
+    });
+    m_window.addShortcut(NoModifier, key::Escape, [this] { goBack(); });
+    m_window.addShortcut(AltModifier, key::Left, [this] { goBack(); });
+    m_window.addShortcut(AltModifier, key::Right, [this] { goForward(); });
+    m_window.addShortcut(NoModifier, kBackKey, [this] { goBack(); });
+    m_window.addShortcut(NoModifier, kForwardKey, [this] { goForward(); });
     m_window.addShortcut(NoModifier, key::F1, [this] { showAbout(); });
+
+    // Closing the window does not quit: it leaves for the tray and keeps
+    // running in the background. Quitting happens from the tray's menu.
+    m_window.onCloseRequested = [this] { hideToTray(); };
+
     auto root = std::make_unique<Root>(*this);
+    root->onSectionActivated = [this](const std::string& id) {
+        Route route;
+        route.section = id;
+        if (id == "discover") route.page = Page::Discover;
+        else if (id == "categories") route.page = Page::Categories;
+        else if (id == "installed") route.page = Page::Installed;
+        else if (id == "updates") route.page = Page::Updates;
+        else route.page = Page::Section;
+        navigate(route);
+    };
+    root->onOpenApp = [this](const App& app) { openApp(app); };
+    root->onOpenCategory = [this](const std::string& key) {
+        Route route;
+        route.page = Page::Section;
+        route.section = "category:" + key;
+        navigate(route);
+    };
+    root->onBack = [this] { goBack(); };
+    root->onForward = [this] { goForward(); };
+    root->onRefresh = [this] { refresh(); };
+    root->onMenu = [this](View* anchor) { showMenu(anchor); };
+    root->onUninstall = [this](const std::string& package, Source source) { uninstallPackage(package, source); };
+
     m_root = root.get();
     m_window.setContentView(std::move(root));
     m_window.onActiveChanged = [this] {
@@ -941,23 +802,265 @@ AppWindow::AppWindow(Application& application)
         m_window.requestLayout();
         if (m_root) m_root->requestPaint();
     };
+
     if (application.sessionBus()) {
         m_globalMenu = std::make_unique<GlobalMenu>(application.sessionBus(), [this] { return menuEntries(); });
         m_menuAvailability = m_globalMenu->availabilityChanged.connect([this](bool available) {
             if (m_root) m_root->setLocalMenuVisible(!available);
         });
+        // The tray icon keeps the store reachable once its window is closed.
+        m_tray = std::make_unique<SystemTray>(application.sessionBus(), [this] { showFromTray(); },
+                                              [this] { quit(); });
     }
-    if (application.platform() == Application::Platform::Wayland) loadCategory("");
+
+    Route route;
+    route.page = Page::Discover;
+    route.section = "discover";
+    m_route = route;
+    // The front page is the first place in the history, so leaving it and
+    // coming back behaves like every later step.
+    m_history.push_back(route);
+    m_historyIndex = 0;
+    m_root->present(Page::Discover, tr("Discover"));
+    m_root->setSidebarCurrent("discover");
+    m_root->setNavigation(false, false);
 }
 
-AppWindow::~AppWindow() = default;
-void AppWindow::show() { m_window.show(); }
+AppWindow::~AppWindow()
+{
+    if (m_aptWarmup.joinable()) m_aptWarmup.join();
+}
+
+void AppWindow::show()
+{
+    m_window.show();
+    // The catalog is fetched once the window is on screen; a preview or a test
+    // can keep it off the network with setOffline().
+    if (!m_offline && m_apps.empty()) {
+        if (!m_aptWarmup.joinable()) m_aptWarmup = std::thread([] { Apt::packages(); });
+        loadSection("discover");
+    }
+    // The catalog rows and the detail page must know what is installed before
+    // the first one is opened.
+    loadInstalledApps();
+}
+
+void AppWindow::setOffline(bool offline) { m_offline = offline; }
+
+void AppWindow::hideToTray()
+{
+    // Minimize rather than hide: a hidden Wayland surface cannot come back on
+    // its own, while a minimized one is restored by the compositor when the
+    // tray icon activates it. The process keeps running in the background.
+    m_window.minimize();
+}
+
+void AppWindow::showFromTray()
+{
+    // Bring the window back: show in case it was never mapped, then ask the
+    // compositor to restore and focus it.
+    m_window.show();
+    m_window.activate();
+}
+
+void AppWindow::restoreInstallStateToDetail()
+{
+    if (!m_root || m_install.package != m_currentApp.package)
+        return;
+    if (m_install.running) {
+        m_root->setInstallProgress(m_install.progress);
+        m_root->setInstallPhase(m_install.phase);
+        m_root->setInstallRunning(true);
+        m_root->setInstallPaused(m_install.paused);
+    } else if (m_install.outcome != InstallOutcome::None) {
+        // A finished install keeps its caption until the next install begins,
+        // so coming back to the page still says what happened.
+        m_root->setInstallProgress(kProgressHidden);
+        m_root->setInstallRunning(false);
+        m_root->setInstallEnabled(true);
+        m_root->setInstallPhase(m_install.outcomeText);
+    }
+}
+
+uint64_t AppWindow::beginInstall(const std::string& package, const std::string& name, double progress,
+                                 const std::string& phase)
+{
+    // A new install invalidates every callback of the previous one. Without
+    // the token, a late onFinished (for instance after a cancel) would clear
+    // the state of the install that replaced it.
+    m_install = InstallState{};
+    m_install.package = package;
+    m_install.name = name;
+    m_install.progress = progress;
+    m_install.phase = phase;
+    m_install.running = true;
+    m_install.token = ++m_installToken;
+    if (m_root)
+        m_root->broadcastInstallProgress(package, progress);
+    return m_install.token;
+}
+
+bool AppWindow::installCurrent(uint64_t token) const
+{
+    return m_install.running && m_install.token == token;
+}
+
+bool AppWindow::installOwnsCaption(const std::string& package) const
+{
+    return m_install.package == package &&
+           (m_install.running || m_install.outcome != InstallOutcome::None);
+}
+
+void AppWindow::setInstallRunningProgress(double progress)
+{
+    if (!m_install.running || m_install.paused || progress == m_install.progress)
+        return;
+    m_install.progress = progress;
+    // The caption carries the percentage, so the phase line is useful even
+    // without watching the bar, and survives a page change verbatim.
+    m_install.phase = tr("Downloading…") + " " + std::to_string(int(std::lround(progress * 100))) + "%";
+    if (m_root) {
+        m_root->broadcastInstallProgress(m_install.package, progress);
+        if (m_currentApp.package == m_install.package) {
+            m_root->setInstallProgress(progress);
+            m_root->setInstallPhase(m_install.phase);
+        }
+    }
+}
+
+void AppWindow::endInstall(InstallOutcome outcome, const std::string& caption)
+{
+    const std::string package = m_install.package;
+    m_install.running = false;
+    m_install.paused = false;
+    m_install.downloadId = 0;
+    m_install.progress = kProgressHidden;
+    m_install.outcome = outcome;
+    m_install.outcomeText = caption;
+    if (m_root) {
+        m_root->broadcastInstallProgress(package, kProgressHidden);
+        if (m_currentApp.package == package) {
+            m_root->setInstallProgress(kProgressHidden);
+            m_root->setInstallRunning(false);
+            m_root->setInstallEnabled(true);
+            m_root->setInstallPhase(caption);
+        }
+    }
+}
+
+void AppWindow::finishInstall(uint64_t token, bool ok, const std::string& error)
+{
+    if (!installCurrent(token))
+        return;  // cancelled, or a newer install already owns the state
+    const bool update = m_install.update;
+    const std::string package = m_install.package;
+    const std::string name = m_install.name;
+    if (!ok && !error.empty())
+        logInstallFailure(package, error);
+    removeTransfer(package);
+    endInstall(ok ? InstallOutcome::Complete : InstallOutcome::Failed,
+               ok ? (update ? tr("Update complete.") : tr("Installation complete."))
+                  : (update ? tr("Update failed.") : tr("Installation failed.")));
+    if (m_batch.running) {
+        finishBatchItem(ok, name);
+        return;
+    }
+    const std::string subject = name.empty() ? tr("Application") : name;
+    if (ok)
+        showToast(update ? subject + " " + tr("updated successfully.") : subject + " " + tr("installed successfully."));
+    else
+        showToast(update ? subject + " " + tr("could not be updated.") : subject + " " + tr("could not be installed."));
+    if (update && m_root) m_root->setInstalledBusy({}, {});
+    // A finished install changes both lists: the installed one gains an entry
+    // and the update list may lose the application it upgraded.
+    if (ok || update) loadUpdates();
+}
+
+void AppWindow::showToast(std::string message)
+{
+    if (!m_toast) m_toast = std::make_unique<Toast>(&m_window);
+    m_toast->show(std::move(message), Toast::Short);
+}
+
+void AppWindow::quit()
+{
+    // Stop any download or install in flight, then leave for good.
+    if (m_install.downloadId)
+        m_client.cancelDownload(m_install.downloadId);
+    if (m_installProcess && m_installProcess->isRunning())
+        m_installProcess->terminate();
+    m_application.quit();
+}
+
+void AppWindow::pauseInstall()
+{
+    if (!m_install.running || m_install.paused)
+        return;
+    m_install.paused = true;
+    m_install.pausedPhase = m_install.phase;
+    m_install.phase = tr("Paused.");
+    if (m_install.downloadId)
+        m_client.pauseDownload(m_install.downloadId);
+    else if (m_installProcess && m_installProcess->isRunning())
+        m_installProcess->sendSignal(SIGSTOP);
+    if (m_root) {
+        m_root->setInstallPaused(true);
+        m_root->setInstallPhase(m_install.phase);
+    }
+}
+
+void AppWindow::resumeInstall()
+{
+    if (!m_install.running || !m_install.paused)
+        return;
+    m_install.paused = false;
+    m_install.phase = m_install.pausedPhase.empty() ? tr("Installing…") : m_install.pausedPhase;
+    m_install.pausedPhase.clear();
+    if (m_install.downloadId)
+        m_client.resumeDownload(m_install.downloadId);
+    else if (m_installProcess && m_installProcess->isRunning())
+        m_installProcess->sendSignal(SIGCONT);
+    if (m_root) {
+        m_root->setInstallPaused(false);
+        m_root->setInstallPhase(m_install.phase);
+    }
+}
+
+void AppWindow::cancelInstall()
+{
+    if (!m_install.running)
+        return;
+    const std::string package = m_install.package;
+    if (m_install.downloadId) {
+        m_client.cancelDownload(m_install.downloadId);
+        m_install.downloadId = 0;
+    }
+    if (m_installProcess && m_installProcess->isRunning())
+        m_installProcess->terminate();
+    // endInstall turns `running` off, so every finished callback of this
+    // install fails installCurrent() and leaves the new caption alone.
+    removeTransfer(package);
+    endInstall(InstallOutcome::Cancelled, tr("Cancelled."));
+}
+
+bool AppWindow::installRunning() const { return m_install.running; }
 
 std::vector<GlobalMenu::Entry> AppWindow::menuEntries()
 {
+    const bool back = canGoBack();
+    const bool forward = canGoForward();
     return {
-        {tr("Applications"), {}, {{tr("Refresh"), [this] { refresh(); }, {}, "Ctrl+R", true},
-                                   {tr("Quit"), [this] { m_application.quit(); }, {}, "Ctrl+Q", true}}, {}, true},
+        {tr("View"),
+         {},
+         {{tr("Back"), [this] { goBack(); }, {}, "Alt+Left", back},
+          {tr("Forward"), [this] { goForward(); }, {}, "Alt+Right", forward},
+          {tr("Refresh"), [this] { refresh(); }, {}, "Ctrl+R", true},
+          {tr("Search"), [this] { if (m_root) m_root->focusSearch(); }, {}, "Ctrl+F", true},
+          {tr("Installed Applications"), [this] { openManagement(); }, {}, {}, !operationBusy()},
+          {tr("Updates"), [this] { openUpdates(); }, {}, {}, true},
+          {tr("Check for Updates"), [this] { refresh(); openUpdates(); }, {}, {}, !operationBusy()}},
+         {},
+         true},
         {tr("Help"), {}, {{tr("About App Store"), [this] { showAbout(); }, {}, "F1", true}}, {}, true},
     };
 }
@@ -965,10 +1068,19 @@ std::vector<GlobalMenu::Entry> AppWindow::menuEntries()
 void AppWindow::showMenu(View* anchor)
 {
     m_localMenu = std::make_unique<Menu>();
-    auto* app = m_localMenu->addSubmenu(tr("Applications"));
-    app->addItem(tr("Refresh"), [this] { refresh(); }, "Ctrl+R");
-    app->addItem(tr("Quit"), [this] { m_application.quit(); }, "Ctrl+Q");
-    m_localMenu->addItem(tr("About App Store"), [this] { showAbout(); });
+    auto* view = m_localMenu->addSubmenu(tr("View"));
+    view->addItem(tr("Back"), [this] { goBack(); }, "Alt+Left");
+    view->addItem(tr("Forward"), [this] { goForward(); }, "Alt+Right");
+    view->addItem(tr("Refresh"), [this] { refresh(); }, "Ctrl+R");
+    view->addItem(tr("Search"), [this] { if (m_root) m_root->focusSearch(); }, "Ctrl+F");
+    view->addItem(tr("Installed Applications"), [this] { openManagement(); });
+    view->addItem(tr("Updates"), [this] { openUpdates(); });
+    view->addItem(tr("Check for Updates"), [this] {
+        refresh();
+        openUpdates();
+    });
+    auto* help = m_localMenu->addSubmenu(tr("Help"));
+    help->addItem(tr("About App Store"), [this] { showAbout(); }, "F1");
     m_localMenu->popupFor(anchor);
 }
 
@@ -977,48 +1089,621 @@ void AppWindow::showAbout()
     if (!m_about) {
         m_about = std::make_unique<AboutDialog>(&m_window);
         m_about->setName(tr("App Store"));
-        m_about->setDescription(tr("Browse and install applications from the Spark Store catalog."));
+        m_about->setDescription(tr("Browse and install applications from the official repository, the Debian archive and Flathub."));
         m_about->setIconSource("lingmo-appstore");
     }
     m_about->show();
 }
 
-void AppWindow::refresh() { loadCategory(m_category); }
+void AppWindow::refresh()
+{
+    loadInstalledApps();
+    if (m_page == Page::Detail) {
+        loadAppInfo(m_currentApp);
+        return;
+    }
+    m_catalogCache.clear();
+    m_flatpakApps.clear();
+    m_flatpakRead = false;
+    applyRoute(m_route, true);
+}
+
+void AppWindow::navigate(Route route)
+{
+    const bool same = !m_history.empty() && m_historyIndex < m_history.size() &&
+                      m_history[m_historyIndex].page == route.page && m_history[m_historyIndex].section == route.section &&
+                      m_history[m_historyIndex].query == route.query &&
+                      m_history[m_historyIndex].app.package == route.app.package;
+    if (same) {
+        m_route = route;
+        applyRoute(route, true);
+        return;
+    }
+    // A new place from the middle of the history drops the entries ahead of it:
+    // there is no longer one way forward from here.
+    if (m_history.empty()) m_historyIndex = 0;
+    else m_history.resize(m_historyIndex + 1);
+    m_history.push_back(route);
+    m_historyIndex = m_history.size() - 1;
+    m_route = route;
+    applyRoute(route, true);
+}
+
+bool AppWindow::canGoBack() const { return !m_history.empty() && m_historyIndex > 0; }
+
+bool AppWindow::canGoForward() const
+{
+    return !m_history.empty() && m_historyIndex + 1 < m_history.size();
+}
+
+void AppWindow::goBack()
+{
+    if (!canGoBack()) return;
+    --m_historyIndex;
+    m_route = m_history[m_historyIndex];
+    applyRoute(m_route, true);
+}
+
+void AppWindow::goForward()
+{
+    if (!canGoForward()) return;
+    ++m_historyIndex;
+    m_route = m_history[m_historyIndex];
+    applyRoute(m_route, true);
+}
+
+void AppWindow::applyRoute(const Route& route, bool reload)
+{
+    m_page = route.page;
+    if (m_root) m_root->setNavigation(canGoBack(), canGoForward());
+
+    switch (route.page) {
+    case Page::Discover:
+        if (m_root) {
+            m_root->present(Page::Discover, tr("Discover"));
+            m_root->setSidebarCurrent("discover");
+        }
+        loadSection("discover");
+        break;
+    case Page::Categories:
+        if (m_root) {
+            m_root->present(Page::Categories, tr("Categories"));
+            m_root->setSidebarCurrent("categories");
+        }
+        loadCategories();
+        break;
+    case Page::Section: {
+        const std::string& section = route.section;
+        std::string title = tr("Applications");
+        if (section.starts_with("category:")) {
+            const std::string key = section.substr(9);
+            for (const Category& category : categories())
+                if (key == category.key) title = tr(category.title);
+            if (m_root) m_root->setSidebarCurrent("categories");
+        } else if (const Section* found = sectionById(section)) {
+            title = tr(found->title);
+            if (m_root) m_root->setSidebarCurrent(section);
+        }
+        if (m_root) m_root->present(Page::Section, title);
+        loadSection(section);
+        break;
+    }
+    case Page::Results: {
+        const std::string needle = folded(m_route.query);
+        m_visibleApps.clear();
+        for (const App& app : m_apps) {
+            const std::string haystack = folded(app.name + " " + app.package + " " + app.description + " " + app.author);
+            if (needle.empty() || haystack.find(needle) != std::string::npos) m_visibleApps.push_back(app);
+        }
+        m_resultBase = m_visibleApps;
+        if (m_root) {
+            m_root->present(Page::Results, resultsTitle(m_route.query));
+            m_root->setResults(m_route.query, m_visibleApps,
+                               m_visibleApps.empty() ? tr("No matching applications.") : std::string{});
+            m_root->setResultsRetry(false);
+        }
+        break;
+    }
+    case Page::Detail:
+        // The route holds the application the page showed; coming back to it
+        // must show that one, not whichever was opened last.
+        if (!route.app.package.empty()) m_currentApp = route.app;
+        if (m_root) {
+            m_root->present(Page::Detail, m_currentApp.name.empty() ? m_currentApp.package : m_currentApp.name);
+            m_root->showDetail(m_currentApp);
+        }
+        if (reload) loadAppInfo(m_currentApp);
+        break;
+    case Page::Installed:
+        if (m_root) {
+            m_root->present(Page::Installed, tr("Installed"));
+            m_root->setSidebarCurrent("installed");
+        }
+        loadInstalledApps();
+        break;
+    case Page::Updates:
+        if (m_root) {
+            m_root->present(Page::Updates, tr("Updates"));
+            m_root->setSidebarCurrent("updates");
+        }
+        loadUpdates();
+        break;
+    }
+}
+
+void AppWindow::loadSection(const std::string& section)
+{
+    std::vector<std::string> keys;
+    Page page = Page::Section;
+    if (section == "discover") {
+        keys = allCategoryKeys();
+        page = Page::Discover;
+    } else if (section == "categories") {
+        keys = allCategoryKeys();
+        page = Page::Categories;
+    } else if (section.starts_with("category:")) {
+        keys = {section.substr(9)};
+        page = Page::Section;
+    } else if (const Section* found = sectionById(section)) {
+        for (const char* key : found->keys) keys.emplace_back(key);
+    }
+    loadKeys(keys, page, section);
+}
+
+void AppWindow::loadCategories()
+{
+    std::vector<std::string> keys;
+    for (const Category& category : categories())
+        if (*category.key) keys.emplace_back(category.key);
+    loadKeys(keys, Page::Categories, "categories");
+}
+
+void AppWindow::loadKeys(const std::vector<std::string>& keys, Page page, const std::string& section)
+{
+    m_apps.clear();
+    m_visibleApps.clear();
+    m_seenApps.clear();
+    m_searchHaystacks.clear();
+
+    const std::string cacheKey = (section == "discover" || section == "categories") ? "all" : section;
+    const auto cached = m_catalogCache.find(cacheKey);
+    if (cached != m_catalogCache.end()) {
+        m_apps = cached->second;
+        m_visibleApps = m_apps;
+        if (m_root) {
+            m_root->setBrowseApps(page, m_visibleApps);
+            m_root->setStatus(page, {});
+        }
+        return;
+    }
+
+    if (m_root) {
+        m_root->setBrowseApps(page, {});
+        m_root->setStatus(page, page == Page::Discover ? tr("Loading featured applications…") : tr("Loading catalog…"));
+    }
+    if (m_offline || keys.empty()) return;
+
+    const uint64_t requestId = ++m_requestId;
+    auto remaining = std::make_shared<size_t>(keys.size());
+    auto failed = std::make_shared<size_t>(0);
+    auto lastError = std::make_shared<std::string>();
+    // Results arrive in whatever order the network answers; the list keeps the
+    // order of the categories it was asked for.
+    auto results = std::make_shared<std::vector<std::vector<App>>>(keys.size());
+    for (size_t index = 0; index < keys.size(); ++index) {
+        const std::string& key = keys[index];
+        m_client.get(catalogUrl(defaultServerUrl(), key),
+                     [this, requestId, index, key, page, cacheKey, total = keys.size(), remaining, failed, lastError,
+                      results, wanted = std::set<std::string>(keys.begin(), keys.end())](
+                         bool ok, std::string body, std::string error) {
+                         if (requestId != m_requestId) return;
+                         const auto parsed = ok ? Lingmo::base::json::Value::parse(body) : std::nullopt;
+                         if (!parsed) {
+                             ++*failed;
+                             if (lastError->empty()) *lastError = error;
+                         } else {
+                             (*results)[index] = parseCatalog(*parsed, key);
+                         }
+                         if (*remaining > 0) --*remaining;
+                         if (*remaining > 0) return;
+                         std::vector<App> storeApps;
+                         for (const std::vector<App>& group : *results) {
+                             for (const App& app : group) {
+                                 if (app.package.empty()) continue;
+                                 const std::string id = app.category + "/" + app.package;
+                                 if (m_seenApps.insert(id).second) storeApps.push_back(app);
+                             }
+                         }
+                         for (App& app : storeApps) attachSources(app);
+                         // Flatpak applications join the same categories; the two
+                         // catalogs alternate so a page shows both, not only the
+                         // first one's share.
+                         std::vector<App> flatpakGroup;
+                         for (const App& app : flatpakApps()) {
+                             if (!wanted.contains(app.category)) continue;
+                             if (m_seenApps.insert("flatpak/" + app.package).second) flatpakGroup.push_back(app);
+                         }
+                         for (App& app : flatpakGroup) attachSources(app);
+                         // The archives' own applications, beside the store's.
+                         std::vector<App> officialGroup;
+                         std::vector<App> debianGroup;
+                         if (!m_offline) {
+                             loadAptCatalog();
+                             for (const App& app : m_officialApps) {
+                                 if (!wanted.contains(app.category)) continue;
+                                 if (m_seenApps.insert("apt/" + app.package).second) officialGroup.push_back(app);
+                             }
+                             for (const App& app : m_debianApps) {
+                                 if (!wanted.contains(app.category)) continue;
+                                 if (m_seenApps.insert("deb/" + app.package).second) debianGroup.push_back(app);
+                             }
+                         }
+                         m_apps.clear();
+                         m_searchHaystacks.clear();
+                         // One from each catalog in turn, so a page shows every
+                         // origin instead of only the first one's share. The
+                         // order is the origin's priority: official first, then
+                         // Flatpak, and the Debian archive last.
+                         const std::vector<const std::vector<App>*> groups = {&storeApps, &officialGroup, &flatpakGroup,
+                                                                              &debianGroup};
+                         size_t longest = 0;
+                         for (const auto* group : groups) longest = std::max(longest, group->size());
+                         m_apps.reserve(longest * groups.size());
+                         for (size_t i = 0; i < longest; ++i) {
+                             for (const auto* group : groups) {
+                                 if (i < group->size()) m_apps.push_back((*group)[i]);
+                             }
+                         }
+                         mergeByPackage(m_apps);
+                         m_visibleApps = m_apps;
+                         if (!m_apps.empty()) m_catalogCache[cacheKey] = m_apps;
+                         if (m_root) {
+                             m_root->setBrowseApps(page, m_visibleApps);
+                             if (m_apps.empty())
+                                 m_root->setStatus(page, *failed == total
+                                                             ? (lastError->empty()
+                                                                    ? tr("Could not load the catalog. Check your connection and retry.")
+                                                                    : tr("Catalog request failed: ") + *lastError)
+                                                             : tr("No applications are currently available."));
+                             else
+                                 m_root->setStatus(page, {});
+                         }
+                     });
+    }
+}
+
+void AppWindow::applySearch(const std::string& query)
+{
+    const std::string needle = folded(query);
+    if (m_page != Page::Results && needle.empty()) {
+        // Empty search keeps the page that is open.
+        m_searchQuery.clear();
+        m_visibleApps = m_apps;
+        if (m_root) {
+            m_root->setBrowseApps(m_page, m_visibleApps);
+            m_root->setStatus(m_page, {});
+        }
+        return;
+    }
+    if (m_page != Page::Results) {
+        Route route;
+        route.page = Page::Results;
+        route.query = query;
+        navigate(route);
+    }
+    m_searchQuery = query;
+    // Typing filters the result set the remote search built, not the catalog
+    // behind it: the local matches found before the request stay visible.
+    m_visibleApps.clear();
+    for (const App& app : m_resultBase) {
+        if (needle.empty() ||
+            folded(app.name + " " + app.package + " " + app.description + " " + app.author).find(needle) !=
+                std::string::npos)
+            m_visibleApps.push_back(app);
+    }
+    if (m_root) {
+        m_root->present(Page::Results, resultsTitle(query));
+        m_root->setResults(query, m_visibleApps, m_visibleApps.empty() ? tr("No matching applications.") : std::string{});
+        m_root->setResultsRetry(false);
+    }
+}
+
+void AppWindow::searchAll(const std::string& query)
+{
+    if (query.empty()) return;
+    const uint64_t requestId = ++m_requestId;
+    m_searchQuery = query;
+    Route route;
+    route.page = Page::Results;
+    route.query = query;
+    navigate(route);
+    // The matches of the loaded catalog stay on screen while the remote
+    // search runs, and remain when it fails.
+    const std::vector<App> local = m_resultBase;
+    if (!local.empty()) m_visibleApps = local;
+    if (m_root) {
+        m_root->setResults(query, local, tr("Searching the catalog…"));
+        m_root->setResultsRetry(false);
+    }
+    if (m_offline) {
+        if (m_root)
+            m_root->setResults(query, local, local.empty() ? tr("No matching applications.") : std::string{});
+        return;
+    }
+    m_client.get(searchCatalogUrl(query), [this, query, requestId, local](bool ok, std::string body, std::string) {
+        if (requestId != m_requestId || query != m_searchQuery) return;
+        const auto parsed = Lingmo::base::json::Value::parse(body);
+        if (!ok || !parsed) {
+            m_resultBase = local;
+            m_visibleApps = local;
+            if (m_root) {
+                m_root->setResults(query, local, tr("Search failed; showing local results."));
+                m_root->setResultsRetry(true);
+            }
+            return;
+        }
+        std::vector<App> remote = parseCatalog(*parsed, "");
+        for (App& app : remote) attachSources(app);
+        mergeByPackage(remote);
+        std::vector<App> merged = remote;
+        for (const App& app : local) {
+            bool present = false;
+            for (const App& known : remote)
+                if (known.package == app.package) {
+                    present = true;
+                    break;
+                }
+            if (!present) merged.push_back(app);
+        }
+        m_resultBase = merged;
+        m_visibleApps = merged;
+        if (m_root) {
+            m_root->setResults(query, m_visibleApps,
+                               m_visibleApps.empty() ? tr("No matching applications.") : std::string{});
+            m_root->setResultsRetry(false);
+        }
+    });
+}
+
+void AppWindow::openApp(App app)
+{
+    if (app.source == Source::Flatpak && app.size.empty()) {
+        if (const auto size = m_flatpakSizes.find(app.package); size != m_flatpakSizes.end()) app.size = size->second;
+    }
+    // The page names every repository the application is published by.
+    attachSources(app);
+    Route route;
+    route.page = Page::Detail;
+    route.section = m_route.section;
+    route.app = app;
+    m_currentApp = std::move(app);
+    navigate(route);
+}
 
 void AppWindow::openManagement()
 {
-    ++m_catalogRequestId;
-    m_root->showManagement();
-    loadInstalledApps();
+    Route route;
+    route.page = Page::Installed;
+    navigate(route);
 }
 
-void AppWindow::loadInstalledApps()
+void AppWindow::openUpdates()
 {
-    m_installedApps.clear();
-    m_root->updateInstalled(m_installedApps);
-    m_installedQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
-    m_installedQuery->onFinished = [this](int code, bool crashed) {
-        if (crashed || code != 0) return;
-        std::map<std::string, std::pair<std::string, std::string>> desktopApps;
+    Route route;
+    route.page = Page::Updates;
+    navigate(route);
+}
+
+void AppWindow::useInstalled(std::vector<InstalledApp> apps)
+{
+    m_installedApps = std::move(apps);
+    if (!m_root) return;
+    m_root->setInstalled(m_installedApps);
+    m_root->setInstalledStatus({});
+    m_root->refreshCatalogActions();
+}
+
+void AppWindow::useUpdates(std::vector<InstalledApp> apps)
+{
+    m_updatesInjected = true;
+    m_updates = std::move(apps);
+    publishUpdates();
+    if (m_root) {
+        m_root->setUpdatesStatus({});
+        m_root->setUpdatesRetry(false);
+    }
+}
+
+void AppWindow::useCatalog(std::vector<App> apps)
+{
+    m_apps = std::move(apps);
+    for (App& app : m_apps) attachSources(app);
+    mergeByPackage(m_apps);
+    m_visibleApps = m_apps;
+    m_searchHaystacks.clear();
+    m_catalogCache["all"] = m_apps;
+    if (!m_root) return;
+    m_root->setBrowseApps(Page::Discover, m_apps);
+    m_root->setBrowseApps(Page::Categories, m_apps);
+    m_root->setBrowseApps(Page::Section, m_apps);
+    m_root->setStatus(Page::Discover, {});
+    m_root->setStatus(Page::Section, {});
+}
+
+InstallButton::Mode AppWindow::installModeFor(const App& app) const
+{
+    const std::string package = app.package;
+    for (const InstalledApp& installed : m_installedApps) {
+        if (installed.package != package) continue;
+        // Installed somewhere: an upgrade only when the catalog offers a
+        // strictly newer version than the one on the system.
+        if (!app.version.empty() && !installed.version.empty() && compareVersions(app.version, installed.version) > 0)
+            return InstallButton::Mode::Update;
+        return InstallButton::Mode::Installed;
+    }
+    return InstallButton::Mode::Install;
+}
+
+std::string AppWindow::installLabelFor(const App& app) const
+{
+    switch (installModeFor(app)) {
+    case InstallButton::Mode::Update: return tr("Update");
+    case InstallButton::Mode::Installed: return tr("Installed");
+    case InstallButton::Mode::Install: return tr("Install");
+    }
+    return tr("Install");
+}
+
+void AppWindow::loadAppInfo(App app)
+{
+    m_currentApp = std::move(app);
+    // A running install keeps its progress while the page reloads, and a
+    // finished one keeps its outcome; otherwise the caption is the loading
+    // note.
+    const bool ownsCaption = installOwnsCaption(m_currentApp.package);
+    if (m_root) {
+        m_root->showDetail(m_currentApp);
+        if (!ownsCaption) {
+            if (m_currentApp.source == Source::Flatpak) m_root->setInstallPhase({});
+            else m_root->setInstallPhase(tr("Loading application information…"));
+        }
+    }
+    if (m_currentApp.source == Source::Flatpak) {
+        // The metadata already carries the record; the download size is the
+        // one thing it does not, and the remote listing fills it in.
+        if (m_currentApp.size.empty()) {
+            if (const auto size = m_flatpakSizes.find(m_currentApp.package); size != m_flatpakSizes.end())
+                m_currentApp.size = size->second;
+        }
+        return;
+    }
+    if (m_offline) return;
+    const App requested = m_currentApp;
+    m_client.get(appInfoUrl(defaultServerUrl(), requested),
+                 [this, requested](bool ok, std::string body, std::string error) {
+                     if (m_currentApp.package != requested.package || m_currentApp.category != requested.category) return;
+                     const auto json = Lingmo::base::json::Value::parse(body);
+                     if (!ok || !json) {
+                         if (m_root && !installOwnsCaption(requested.package))
+                             m_root->setInstallPhase(error.empty() ? tr("Could not load application details.") : error);
+                         return;
+                     }
+                     m_currentApp = parseAppInfo(*json, requested);
+                     if (m_root) {
+                         m_root->showDetail(m_currentApp);
+                         if (!installOwnsCaption(requested.package))
+                             m_root->setInstallPhase({});
+                     }
+                 });
+}
+
+void AppWindow::loadInstalledApps(std::function<void()> done)
+{
+    // A test or a preview feeds the window itself; never spawn dpkg there.
+    if (m_offline) {
+        if (done) done();
+        return;
+    }
+
+    const uint64_t generation = ++m_installedGeneration;
+    if (m_root) m_root->setInstalledStatus(tr("Reading installed applications…"));
+
+    struct EntryInfo
+    {
+        std::string name;
+        std::string icon;
+        std::string id;
+    };
+    // The desktop entries give the names, the icons and the id to start.
+    const auto entries = std::make_shared<std::map<std::string, EntryInfo>>();
+    // A package's name and its desktop file often differ (google-chrome-stable
+    // ships google-chrome.desktop), so the program an entry runs is a second
+    // way to find it.
+    const auto byExec = std::make_shared<std::map<std::string, EntryInfo>>();
+    {
         auto& registry = Lingmo::base::ApplicationRegistry::instance(&m_application.loop());
         for (const auto& entry : registry.applications()) {
             std::string id = entry->id;
             if (id.ends_with(".desktop")) id.resize(id.size() - 8);
-            desktopApps[folded(std::move(id))] = {entry->name, entry->icon};
+            const EntryInfo info{entry->name, entry->icon, entry->id};
+            (*entries)[folded(std::move(id))] = info;
+            const std::vector<std::string> command =
+                Lingmo::base::DesktopEntry::parseExec(entry->tryExec.empty() ? entry->exec : entry->tryExec);
+            if (command.empty()) continue;
+            std::string program = command.front();
+            const size_t slash = program.rfind('/');
+            if (slash != std::string::npos) program = program.substr(slash + 1);
+            if (!program.empty()) (*byExec)[folded(std::move(program))] = info;
+        }
+    }
+
+    struct LoadState
+    {
+        int remaining = 1;
+        bool failed = false;
+        std::vector<InstalledApp> apps;
+    };
+    const auto state = std::make_shared<LoadState>();
+    const auto finish = [this, state, done, generation] {
+        if (generation != m_installedGeneration) return;
+        if (--state->remaining > 0) return;
+        m_installedApps = std::move(state->apps);
+        std::sort(m_installedApps.begin(), m_installedApps.end(), [](const InstalledApp& a, const InstalledApp& b) {
+            const std::string an = folded(a.name.empty() ? a.package : a.name);
+            const std::string bn = folded(b.name.empty() ? b.package : b.name);
+            return an < bn;
+        });
+        if (m_root) {
+            m_root->setInstalled(m_installedApps);
+            m_root->setInstalledStatus(m_installedApps.empty() && state->failed
+                                           ? tr("Could not read installed applications.")
+                                           : std::string{});
+            m_root->refreshCatalogActions();
+        }
+        if (done) done();
+    };
+
+    m_installedQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_installedQuery->onFinished = [this, entries, byExec, state, finish](int code, bool crashed) {
+        if (crashed || code != 0) {
+            state->failed = true;
+            finish();
+            return;
         }
         std::istringstream stream(m_installedQuery->standardOutput());
         std::string line;
         while (std::getline(stream, line)) {
             std::istringstream fields(line);
-            std::string package, sizeKb, status;
+            std::string package, sizeKb, status, version;
             if (!std::getline(fields, package, '\t') || !std::getline(fields, sizeKb, '\t') ||
-                !std::getline(fields, status, '\t') || !status.starts_with("ii")) continue;
+                !std::getline(fields, status, '\t') || !status.starts_with("ii"))
+                continue;
+            std::getline(fields, version, '\t');
+            // Look the package up by desktop-file name, then by the program
+            // the entry runs. The two maps are separate: only dereference the
+            // iterator the hit came from.
+            const EntryInfo* info = nullptr;
+            if (const auto named = entries->find(folded(package)); named != entries->end())
+                info = &named->second;
+            else if (const auto program = byExec->find(folded(package)); program != byExec->end())
+                info = &program->second;
+            if (!info) continue;
             InstalledApp app;
+            // The archive a package was installed from is what its row says,
+            // and what the uninstaller has to be.
+            app.source = Source::Store;
+            for (const Source source : Apt::sourcesOf(package)) {
+                if (source == Source::Official) {
+                    app.source = Source::Official;
+                    break;
+                }
+                if (source == Source::Debian) app.source = Source::Debian;
+            }
             app.package = package;
-            const auto named = desktopApps.find(folded(package));
-            if (named == desktopApps.end()) continue;
-            app.name = named->second.first;
-            app.icon = named->second.second;
+            app.version = version;
+            app.icon = info->icon;
+            app.name = info->name;
+            app.desktopId = info->id;
             try {
                 const double mb = std::stod(sizeKb) / 1024.0;
                 app.size = mb >= 1024 ? std::to_string(static_cast<int>(mb / 1024)) + " GB"
@@ -1026,184 +1711,581 @@ void AppWindow::loadInstalledApps()
             } catch (...) {
                 app.size = tr("Size unavailable");
             }
-            m_installedApps.push_back(std::move(app));
+            state->apps.push_back(std::move(app));
         }
-        std::sort(m_installedApps.begin(), m_installedApps.end(), [](const InstalledApp& a, const InstalledApp& b) {
-            const std::string an = folded(a.name.empty() ? a.package : a.name);
-            const std::string bn = folded(b.name.empty() ? b.package : b.name);
-            return an < bn;
-        });
-        m_root->updateInstalled(m_installedApps);
+        finish();
     };
-    const std::string format = "${binary:Package}\\t${Installed-Size}\\t${db:Status-Abbrev}\\n";
-    if (!m_installedQuery->start("dpkg-query", {"-W", "--showformat=" + format}))
-        m_root->updateStatus(tr("Could not read installed applications."));
+    const std::string format = "${binary:Package}\t${Installed-Size}\t${db:Status-Abbrev}\t${Version}\n";
+    if (!m_installedQuery->start("dpkg-query", {"-W", "--showformat=" + format})) {
+        state->failed = true;
+        finish();
+    }
+
+    if (!Flatpak::available()) return;
+    ++state->remaining;
+    m_flatpakQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_flatpakQuery->onFinished = [this, entries, state, finish](int code, bool crashed) {
+        if (crashed || code != 0) {
+            state->failed = true;
+            finish();
+            return;
+        }
+        for (const Flatpak::Installed& entry : Flatpak::parseInstalled(m_flatpakQuery->standardOutput())) {
+            InstalledApp app;
+            app.source = Source::Flatpak;
+            app.package = entry.id;
+            app.name = entry.name;
+            app.version = entry.version;
+            // Flatpak exports its desktop file under the application id, and
+            // `flatpak run` starts it even when the registry has no entry.
+            app.desktopId = entry.id;
+            if (const auto named = entries->find(folded(entry.id)); named != entries->end()) {
+                app.icon = named->second.icon;
+                app.desktopId = named->second.id;
+            }
+            // The icon Flatpak exported may not be in the theme; the catalog
+            // already has the picture on disk.
+            for (const App& known : m_flatpakApps) {
+                if (known.package != entry.id) continue;
+                if (known.iconUrl.starts_with("/")) app.iconFile = known.iconUrl;
+                break;
+            }
+            state->apps.push_back(std::move(app));
+        }
+        finish();
+    };
+    if (!m_flatpakQuery->start("flatpak", {"list", "--app", "--columns=application,name,version"})) {
+        state->failed = true;
+        finish();
+    }
 }
 
-void AppWindow::uninstallPackage(std::string package)
+const InstalledApp* AppWindow::installedAppFor(const std::string& package) const
 {
+    for (const InstalledApp& app : m_installedApps)
+        if (app.package == package) return &app;
+    return nullptr;
+}
+
+bool AppWindow::operationBusy() const
+{
+    return m_install.running || m_batch.running ||
+           (m_uninstallProcess && m_uninstallProcess->isRunning());
+}
+
+void AppWindow::uninstallPackage(std::string package, Source source)
+{
+    if (operationBusy()) {
+        showToast(tr("Another installation is in progress."));
+        return;
+    }
+    const InstalledApp* installed = installedAppFor(package);
+    const std::string name =
+        installed && !installed->name.empty() ? installed->name : (package.empty() ? tr("Application") : package);
+    if (!m_confirm) m_confirm = std::make_unique<ConfirmDialog>(&m_window, tr("Uninstall"));
+    m_confirm->setTitle(tr("Uninstall"));
+    m_confirm->setText(name + " " + tr("will be removed from this system."));
+    m_confirm->setConfirmText(tr("Uninstall"));
+    m_confirm->setCancelText(tr("Cancel"));
+    m_confirm->setDestructive(true);
+    m_confirm->onAccepted = [this, package, source] { performUninstall(package, source); };
+    m_confirm->onRejected = {};
+    m_confirm->show();
+}
+
+void AppWindow::performUninstall(const std::string& package, Source source)
+{
+    const InstalledApp* installed = installedAppFor(package);
+    const std::string name = installed && !installed->name.empty() ? installed->name : package;
+    if (m_root) m_root->setInstalledBusy(package, tr("Removing…"));
     m_uninstallProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
-    m_uninstallProcess->onFinished = [this](int, bool) { loadInstalledApps(); };
-    if (!m_uninstallProcess->start("pkexec", {"/opt/durapps/spark-store/bin/store-helper/uninstaller", package}))
-        m_root->updateStatus(tr("Could not start the package uninstaller."));
+    m_uninstallProcess->onFinished = [this, name](int code, bool crashed) {
+        const bool ok = code == 0 && !crashed;
+        if (m_root) m_root->setInstalledBusy({}, {});
+        showToast(ok ? name + " " + tr("uninstalled.") : name + " " + tr("could not be removed."));
+        loadUpdates();
+    };
+    const bool started =
+        source == Source::Flatpak
+            ? m_uninstallProcess->start("flatpak", Flatpak::uninstallArguments(package))
+            : source == Source::Official || source == Source::Debian
+                  ? m_uninstallProcess->start("pkexec", {"apt-get", "remove", "-y", package})
+                  : m_uninstallProcess->start("pkexec", {storeHelperUninstaller(), package});
+    if (!started) {
+        if (m_root) m_root->setInstalledBusy({}, {});
+        showToast(source == Source::Flatpak ? tr("Could not start the Flatpak uninstaller.")
+                                            : tr("Could not start the package uninstaller."));
+    }
 }
 
-void AppWindow::loadCategory(const std::string& category)
+void AppWindow::updatePackage(const InstalledApp& app)
 {
-    const uint64_t requestId = ++m_catalogRequestId;
-    m_category = category;
-    m_searchQuery.clear();
-    m_apps.clear();
-    m_visibleApps.clear();
-    m_seenApps.clear();
-    m_root->updateApps(m_visibleApps);
-    if (category.empty()) {
-        m_homeRequestsRemaining = 0;
-        m_homeRequestsFailed = 0;
-        for (const Category& entry : categories()) if (*entry.key) ++m_homeRequestsRemaining;
-        m_root->updateStatus(tr("Loading featured applications from all categories…"));
-        for (const Category& entry : categories()) {
-            const std::string sourceCategory = entry.key;
-            if (sourceCategory.empty()) continue;
-            m_client.get(catalogUrl(defaultServerUrl(), sourceCategory), [this, sourceCategory, requestId](bool ok, std::string body, std::string error) {
-                if (requestId != m_catalogRequestId || !m_category.empty()) return;
-                const auto parsed = ok ? Lingmo::base::json::Value::parse(body) : std::nullopt;
-                if (!parsed) {
-                    ++m_homeRequestsFailed;
-                } else {
-                    for (App& app : parseCatalog(*parsed, sourceCategory)) {
-                        const std::string key = app.category + "/" + app.package;
-                        if (m_seenApps.insert(key).second) m_apps.push_back(std::move(app));
-                    }
-                    m_visibleApps = m_apps;
-                    applySearch(m_root->searchText());
-                }
-                if (m_homeRequestsRemaining > 0) --m_homeRequestsRemaining;
-                if (m_homeRequestsRemaining == 0 && m_apps.empty()) {
-                    m_root->updateStatus(m_homeRequestsFailed == categories().size() - 1
-                        ? (error.empty() ? tr("Could not load featured applications. Check your connection and retry.") : tr("Catalog request failed: ") + error)
-                        : tr("No applications are currently available."));
-                }
-            });
+    if (operationBusy()) {
+        showToast(tr("Another installation is in progress."));
+        return;
+    }
+    performUpdate(app);
+}
+
+void AppWindow::performUpdate(const InstalledApp& app)
+{
+    const std::string name = app.name.empty() ? app.package : app.name;
+    const uint64_t token = beginInstall(app.package, name, kProgressBusy, tr("Updating…"));
+    m_install.update = true;
+    if (m_root) {
+        m_root->setInstallPhase(tr("Updating…"));
+        m_root->setInstallProgress(kProgressBusy);
+        m_root->setInstallRunning(true);
+        m_root->setInstallPaused(false);
+        m_root->setInstalledBusy(app.package, tr("Updating…"));
+    }
+    upsertTransfer(app.package, name, 0, true);
+    m_installProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_installProcess->onFinished = [this, token](int code, bool crashed) {
+        if (!installCurrent(token)) return;
+        const bool ok = code == 0 && !crashed;
+        finishInstall(token, ok, ok ? std::string{} : m_installProcess->standardError());
+    };
+    const bool started =
+        app.source == Source::Flatpak
+            ? m_installProcess->start("flatpak", Flatpak::updateArguments(app.package))
+            : m_installProcess->start("pkexec", {"apt-get", "install", "-y", "--only-upgrade", app.package});
+    if (!started) finishInstall(token, false, tr("Could not start the updater."));
+}
+
+void AppWindow::updateAll()
+{
+    if (operationBusy()) {
+        showToast(tr("Another installation is in progress."));
+        return;
+    }
+    if (m_updates.empty()) {
+        showToast(tr("Everything is up to date."));
+        return;
+    }
+    if (!m_confirm) m_confirm = std::make_unique<ConfirmDialog>(&m_window, tr("Update all"));
+    m_confirm->setTitle(tr("Update all"));
+    m_confirm->setText(tr("Update all") + " (" + std::to_string(m_updates.size()) + ")");
+    m_confirm->setConfirmText(tr("Update"));
+    m_confirm->setCancelText(tr("Cancel"));
+    m_confirm->setDestructive(false);
+    m_confirm->onAccepted = [this] {
+        m_batch.queue = m_updates;
+        m_batch.index = 0;
+        m_batch.succeeded = 0;
+        m_batch.running = true;
+        if (m_root) m_root->setUpdatesBusy(true);
+        startBatchItem();
+    };
+    m_confirm->show();
+}
+
+void AppWindow::startBatchItem()
+{
+    if (!m_batch.running) return;
+    if (m_batch.index >= m_batch.queue.size()) {
+        endBatch();
+        return;
+    }
+    if (m_root)
+        m_root->setUpdatesStatus(tr("Updating") + " " + std::to_string(m_batch.index + 1) + " / " +
+                                 std::to_string(m_batch.queue.size()) + "\u2026");
+    performUpdate(m_batch.queue[m_batch.index]);
+}
+
+void AppWindow::finishBatchItem(bool ok, const std::string& name)
+{
+    if (ok) ++m_batch.succeeded;
+    ++m_batch.index;
+    if (!ok || m_batch.index >= m_batch.queue.size()) {
+        if (!ok && !name.empty()) showToast(name + " " + tr("could not be updated."));
+        endBatch();
+        return;
+    }
+    // The finished item's process callback is still on the stack; start the
+    // next one once it returns.
+    if (!m_batchTimer) m_batchTimer = std::make_unique<Lingmo::base::Timer>(&m_application.loop());
+    m_batchTimer->setSingleShot(true);
+    m_batchTimer->onTimeout = [this] { startBatchItem(); };
+    m_batchTimer->start(std::chrono::milliseconds(1));
+}
+
+void AppWindow::endBatch()
+{
+    if (m_batchTimer) m_batchTimer->stop();
+    const int succeeded = m_batch.succeeded;
+    m_batch.running = false;
+    m_batch.queue.clear();
+    m_batch.index = 0;
+    if (m_root) {
+        m_root->setInstalledBusy({}, {});
+        m_root->setUpdatesBusy(false);
+        m_root->setUpdatesStatus({});
+    }
+    if (succeeded > 0)
+        showToast(std::to_string(succeeded) + " " +
+                  (succeeded == 1 ? tr("application updated.") : tr("applications updated.")));
+    loadUpdates();
+}
+
+void AppWindow::loadUpdates()
+{
+    if (m_offline) {
+        if (!m_updatesInjected) m_updates.clear();
+        publishUpdates();
+        if (m_root) {
+            m_root->setUpdatesStatus({});
+            m_root->setUpdatesRetry(false);
         }
         return;
     }
-
-    m_root->updateStatus(tr("Loading catalog…"));
-    m_client.get(catalogUrl(defaultServerUrl(), category), [this, category, requestId](bool ok, std::string body, std::string error) {
-        if (requestId != m_catalogRequestId || category != m_category) return;
-        const auto parsed = Lingmo::base::json::Value::parse(body);
-        if (!ok || !parsed) {
-            m_root->updateStatus(error.empty() ? tr("Could not load the application catalog. Check your connection and retry.") : tr("Catalog request failed: ") + error);
-            m_root->updateApps(m_visibleApps);
-            return;
-        }
-        m_apps = parseCatalog(*parsed, category);
-        m_seenApps.clear();
-        for (const App& app : m_apps) m_seenApps.insert(app.category + "/" + app.package);
-        m_visibleApps = m_apps;
-        m_root->updateApps(m_visibleApps);
-        applySearch(m_root->searchText());
+    const uint64_t generation = ++m_updatesGeneration;
+    if (m_root) {
+        m_root->setUpdatesStatus(tr("Checking for updates…"));
+        m_root->setUpdatesRetry(false);
+    }
+    loadInstalledApps([this, generation] {
+        if (generation != m_updatesGeneration) return;
+        computeUpdates(generation);
     });
 }
 
-void AppWindow::applySearch(const std::string& query)
+void AppWindow::computeUpdates(uint64_t generation)
 {
-    if (query != m_searchQuery) m_searchQuery.clear();
-    const std::string needle = folded(query);
-    m_visibleApps.clear();
-    for (const App& app : m_apps) {
-        const std::string haystack = folded(app.name + " " + app.package + " " + app.description + " " + app.author);
-        if (needle.empty() || haystack.find(needle) != std::string::npos) m_visibleApps.push_back(app);
+    if (generation != m_updatesGeneration) return;
+    std::vector<InstalledApp> updates;
+    const auto& packages = Apt::packages();
+    for (const InstalledApp& app : m_installedApps) {
+        if (app.source == Source::Flatpak) continue;
+        const auto found = packages.find(app.package);
+        if (found == packages.end() || !found->second.compatible) continue;
+        if (found->second.version.empty() || app.version.empty()) continue;
+        if (compareVersions(found->second.version, app.version) <= 0) continue;
+        InstalledApp update = app;
+        update.availableVersion = found->second.version;
+        updates.push_back(std::move(update));
     }
-    m_root->updateApps(m_visibleApps);
-    m_root->updateStatus(m_visibleApps.empty() ? (m_apps.empty() ? tr("No applications were found in this category.") : tr("No matching applications."))
-                                                : std::to_string(m_visibleApps.size()) + " " + tr("applications"));
-}
+    m_updates = std::move(updates);
 
-void AppWindow::searchAll(const std::string& query)
-{
-    if (query.empty()) {
-        loadCategory(m_category);
+    if (!Flatpak::available()) {
+        publishUpdates();
+        if (m_root) m_root->setUpdatesStatus({});
         return;
     }
-    const uint64_t requestId = ++m_catalogRequestId;
-    m_searchQuery = query;
-    m_apps.clear();
-    m_visibleApps.clear();
-    m_root->setHeading(tr("Search results"));
-    m_root->updateApps(m_visibleApps);
-    m_root->updateStatus(tr("Searching the Spark Store catalog…"));
-    m_client.get(searchCatalogUrl(query), [this, query, requestId](bool ok, std::string body, std::string error) {
-        if (requestId != m_catalogRequestId || query != m_searchQuery) return;
-        const auto parsed = Lingmo::base::json::Value::parse(body);
-        if (!ok || !parsed) {
-            m_root->updateStatus(error.empty() ? tr("Search request failed.") : error);
-            return;
+    m_updatesQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_updatesQuery->onFinished = [this, generation](int code, bool crashed) {
+        if (generation != m_updatesGeneration) return;
+        if (!crashed && code == 0) {
+            for (const Flatpak::Update& update : Flatpak::parseUpdates(m_updatesQuery->standardOutput())) {
+                const InstalledApp* installed = installedAppFor(update.id);
+                if (!installed || installed->source != Source::Flatpak) continue;
+                bool present = false;
+                for (const InstalledApp& known : m_updates)
+                    if (known.package == update.id) present = true;
+                if (present) continue;
+                InstalledApp entry = *installed;
+                entry.availableVersion = update.version.empty() ? tr("New version") : update.version;
+                m_updates.push_back(std::move(entry));
+            }
+            publishUpdates();
+            if (m_root) m_root->setUpdatesStatus({});
+        } else {
+            publishUpdates();
+            if (m_root) {
+                m_root->setUpdatesStatus(tr("Could not check for updates."));
+                m_root->setUpdatesRetry(true);
+            }
         }
-        m_apps = parseCatalog(*parsed, "");
-        m_visibleApps = m_apps;
-        m_root->updateApps(m_visibleApps);
-        m_root->updateStatus(m_apps.empty() ? tr("No matching applications.")
-                                            : std::to_string(m_apps.size()) + " " + tr("applications"));
-    });
+    };
+    if (!m_updatesQuery->start("flatpak", {"remote-ls", "--updates", "--app", "--columns=application,version"})) {
+        publishUpdates();
+        if (m_root) {
+            m_root->setUpdatesStatus(tr("Could not check for updates."));
+            m_root->setUpdatesRetry(true);
+        }
+    }
 }
 
-void AppWindow::openApp(App app) { loadAppInfo(std::move(app)); }
-
-void AppWindow::loadAppInfo(App app)
+void AppWindow::publishUpdates()
 {
-    m_currentApp = std::move(app);
-    m_root->showDetail(m_currentApp);
-    if (m_application.platform() == Application::Platform::Headless) return;
-    m_root->setInstallStatus(tr("Loading application information…"));
-    const App requested = m_currentApp;
-    m_client.get(appInfoUrl(defaultServerUrl(), requested), [this, requested](bool ok, std::string body, std::string error) {
-        if (m_currentApp.package != requested.package || m_currentApp.category != requested.category) return;
-        const auto json = Lingmo::base::json::Value::parse(body);
-        if (!ok || !json) {
-            m_root->setInstallStatus(error.empty() ? tr("Could not load application details.") : error);
+    std::sort(m_updates.begin(), m_updates.end(), [](const InstalledApp& a, const InstalledApp& b) {
+        const std::string an = folded(a.name.empty() ? a.package : a.name);
+        const std::string bn = folded(b.name.empty() ? b.package : b.name);
+        return an < bn;
+    });
+    if (m_root) m_root->setUpdates(m_updates);
+}
+
+void AppWindow::launchInstalled(const InstalledApp& app)
+{
+    auto& registry = Lingmo::base::ApplicationRegistry::instance(&m_application.loop());
+    std::string desktopId = app.desktopId;
+    if (desktopId.empty() && app.source == Source::Flatpak) desktopId = app.package;
+    auto entry = desktopId.empty() ? nullptr : registry.byId(desktopId);
+    if (!entry && desktopId.ends_with(".desktop"))
+        entry = registry.byId(desktopId.substr(0, desktopId.size() - 8));
+    if (entry) {
+        std::vector<std::string> command = entry->command();
+        if (!command.empty()) {
+            const std::string program = command.front();
+            command.erase(command.begin());
+            if (Lingmo::base::Process::startDetached(program, command) > 0) return;
+        }
+    }
+    if (app.source == Source::Flatpak) {
+        if (Lingmo::base::Process::startDetached("flatpak", {"run", app.package}) > 0) return;
+    }
+    const std::string name = app.name.empty() ? app.package : app.name;
+    showToast(tr("Could not start") + " " + name + ".");
+}
+
+void AppWindow::openCurrentApp()
+{
+    if (const InstalledApp* installed = installedAppFor(m_currentApp.package)) launchInstalled(*installed);
+}
+
+void AppWindow::uninstallCurrentApp()
+{
+    if (const InstalledApp* installed = installedAppFor(m_currentApp.package))
+        uninstallPackage(installed->package, installed->source);
+}
+
+const std::vector<App>& AppWindow::flatpakApps()
+{
+    // A test or a preview feeds the window itself.
+    if (m_offline) return m_flatpakApps;
+    if (!m_flatpakRead) {
+        m_flatpakApps = Flatpak::catalog();
+        m_flatpakRead = true;
+        loadFlatpakSizes();
+    }
+    return m_flatpakApps;
+}
+
+void AppWindow::loadFlatpakSizes()
+{
+    if (m_offline || !Flatpak::available() || !m_flatpakSizes.empty()) return;
+    m_flatpakSizeQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_flatpakSizeQuery->onFinished = [this](int code, bool crashed) {
+        if (crashed || code != 0) return;
+        m_flatpakSizes = Flatpak::parseSizes(m_flatpakSizeQuery->standardOutput());
+        if (m_currentApp.source == Source::Flatpak && m_currentApp.size.empty()) {
+            if (const auto size = m_flatpakSizes.find(m_currentApp.package); size != m_flatpakSizes.end()) {
+                m_currentApp.size = size->second;
+                if (m_root) m_root->showDetail(m_currentApp);
+            }
+        }
+    };
+    m_flatpakSizeQuery->start("flatpak", {"remote-ls", "--app", "--columns=application,download-size"});
+}
+
+void AppWindow::installFlatpak(const std::string& id, const std::string& name)
+{
+    const uint64_t token = beginInstall(id, name, kProgressBusy, tr("Installing…"));
+    if (m_root) {
+        m_root->setInstallPhase(tr("Installing…"));
+        m_root->setInstallProgress(kProgressBusy);
+        m_root->setInstallRunning(true);
+        m_root->setInstallPaused(false);
+    }
+    upsertTransfer(id, name, 0, true);
+    m_installProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_installProcess->onFinished = [this, token](int code, bool crashed) {
+        if (!installCurrent(token)) return;
+        const bool ok = code == 0 && !crashed;
+        finishInstall(token, ok, ok ? std::string{} : m_installProcess->standardError());
+    };
+    App app;
+    app.package = id;
+    if (!m_installProcess->start("flatpak", Flatpak::installArguments(app)))
+        finishInstall(token, false, tr("Could not start the installer."));
+}
+
+void AppWindow::loadAptCatalog()
+{
+    if (m_aptRead) return;
+    m_aptRead = true;
+    m_officialApps = Apt::catalog();
+    m_debianApps = Debian::catalog(m_client.cacheDirectory());
+
+    // An application that is installed already has the name and the icon its
+    // desktop entry gives it; the archive only knows the package.
+    auto& registry = Lingmo::base::ApplicationRegistry::instance(&m_application.loop());
+    std::map<std::string, std::shared_ptr<const Lingmo::base::DesktopEntry>> entries;
+    for (const auto& entry : registry.applications()) {
+        std::string id = entry->id;
+        if (id.ends_with(".desktop")) id.resize(id.size() - 8);
+        entries.emplace(folded(id), entry);
+    }
+    for (App& app : m_officialApps) {
+        const auto found = entries.find(folded(app.package));
+        if (found == entries.end()) continue;
+        const auto& entry = found->second;
+        if (!entry->name.empty()) app.name = entry->name;
+        // The archive's own applications take the system's icon by name.
+        if (!entry->icon.empty()) app.iconUrl = entry->icon;
+        if (!entry->categories.empty()) app.category = categoryForDesktop(entry->categories);
+    }
+    for (App& app : m_debianApps) {
+        const auto found = entries.find(folded(app.package));
+        if (found == entries.end()) continue;
+        const auto& entry = found->second;
+        if (!entry->name.empty()) app.name = entry->name;
+        if (!entry->categories.empty()) app.category = categoryForDesktop(entry->categories);
+    }
+}
+
+void AppWindow::attachSources(App& app)
+{
+    std::vector<Source> sources;
+    switch (app.source) {
+    // A package of the configured catalog is a package of the official
+    // repository: the store serves what the distribution's archive publishes.
+    case Source::Store: sources.push_back(Source::Official); break;
+    case Source::Flatpak: sources.push_back(Source::Flatpak); break;
+    case Source::Official: sources.push_back(Source::Official); break;
+    case Source::Debian: sources.push_back(Source::Debian); break;
+    }
+    // A Flatpak is named after its desktop id; the archive knows the last
+    // segment as the package.
+    std::string package = app.package;
+    if (app.source == Source::Flatpak) {
+        const size_t dot = package.rfind('.');
+        if (dot != std::string::npos) package = folded(package.substr(dot + 1));
+    }
+    for (const Source source : Apt::sourcesOf(package))
+        if (std::find(sources.begin(), sources.end(), source) == sources.end()) sources.push_back(source);
+    app.sources = sources;
+}
+
+void AppWindow::installApt(const std::string& package, const std::string& name)
+{
+    const uint64_t token = beginInstall(package, name, kProgressBusy, tr("Installing…"));
+    if (m_root) {
+        m_root->setInstallPhase(tr("Installing…"));
+        m_root->setInstallProgress(kProgressBusy);
+        m_root->setInstallRunning(true);
+        m_root->setInstallPaused(false);
+    }
+    upsertTransfer(package, name, 0, true);
+    m_installProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_installProcess->onFinished = [this, token](int code, bool crashed) {
+        if (!installCurrent(token)) return;
+        const bool ok = code == 0 && !crashed;
+        finishInstall(token, ok, ok ? std::string{} : m_installProcess->standardError());
+    };
+    if (!m_installProcess->start("pkexec", {"apt-get", "install", "-y", package}))
+        finishInstall(token, false, tr("Could not start the installer."));
+}
+
+void AppWindow::upsertTransfer(const std::string& package, const std::string& name, double progress, bool busy)
+{
+    for (Transfer& transfer : m_transfers) {
+        if (transfer.package == package) {
+            // The title-bar ring only resolves whole percent; repainting it on
+            // every curl tick is wasted work. The bubble reads the stored
+            // values when it opens, so it still shows the exact number.
+            const bool changed = transfer.busy != busy ||
+                                 std::abs(transfer.progress - progress) >= 0.01 ||
+                                 progress == 0 || progress >= 1;
+            transfer.name = name;
+            transfer.progress = progress;
+            transfer.busy = busy;
+            if (changed) refreshTransfers();
             return;
         }
-        m_currentApp = parseAppInfo(*json, requested);
-        m_root->showDetail(m_currentApp);
-        m_root->setInstallStatus({});
-    });
+    }
+    m_transfers.push_back({package, name, progress, busy});
+    refreshTransfers();
+}
+
+void AppWindow::removeTransfer(const std::string& package)
+{
+    for (size_t i = 0; i < m_transfers.size(); ++i) {
+        if (m_transfers[i].package == package) {
+            m_transfers.erase(m_transfers.begin() + i);
+            break;
+        }
+    }
+    refreshTransfers();
+}
+
+void AppWindow::refreshTransfers()
+{
+    if (!m_root) return;
+    double total = 0;
+    for (const Transfer& transfer : m_transfers) total += transfer.progress;
+    const int count = int(m_transfers.size());
+    const double overall = count > 0 ? total / count : -1;
+    m_root->setTransfers(overall, count);
 }
 
 void AppWindow::installCurrentApp()
 {
-    if (m_currentApp.filename.empty()) {
-        m_root->setInstallStatus(tr("This application has no downloadable package."));
+    if (operationBusy()) {
+        showToast(tr("Another installation is in progress."));
         return;
     }
-    m_root->setInstallEnabled(false);
-    m_root->setInstallStatus(tr("Downloading package…"));
-    const auto deb = safeCachePath(m_client.cacheDirectory() / "packages", m_currentApp.package + "_" + m_currentApp.version, ".deb");
+    const std::string name = m_currentApp.name.empty() ? m_currentApp.package : m_currentApp.name;
+    if (m_currentApp.source == Source::Flatpak) {
+        installFlatpak(m_currentApp.package, name);
+        return;
+    }
+    if (m_currentApp.source == Source::Official || m_currentApp.source == Source::Debian) {
+        installApt(m_currentApp.package, name);
+        return;
+    }
+    if (m_currentApp.filename.empty()) {
+        if (m_root) m_root->setInstallPhase(tr("This application has no downloadable package."));
+        return;
+    }
     const std::string package = m_currentApp.package;
-    m_client.download(appPackageUrl(defaultServerUrl(), m_currentApp), deb, [this, deb, package](bool ok, std::string, std::string error) {
-        if (!ok) {
-            if (m_currentApp.package == package) {
-                m_root->setInstallStatus(error.empty() ? tr("Package download failed.") : error);
-                m_root->setInstallEnabled(true);
-            }
-            return;
-        }
-        if (m_currentApp.package == package) m_root->setInstallStatus(tr("Verifying and installing…"));
-        m_installProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
-        m_installProcess->onFinished = [this, package](int code, bool crashed) {
-            if (m_currentApp.package == package) {
-                m_root->setInstallStatus(code == 0 && !crashed ? tr("Installation complete.") : tr("Installation failed. Check the system package log."));
-                m_root->setInstallEnabled(true);
-            }
-        };
-        if (!m_installProcess->start("pkexec", {"/usr/local/bin/ssinstall", deb.string(), "--delete-after-install"})) {
-            if (m_currentApp.package == package) {
-                m_root->setInstallStatus(tr("Could not start the package installer."));
-                m_root->setInstallEnabled(true);
-            }
-        }
-    });
+    const uint64_t token = beginInstall(package, name, 0, tr("Downloading…"));
+    if (m_root) {
+        m_root->setInstallPhase(tr("Downloading…"));
+        m_root->setInstallProgress(0);
+        m_root->setInstallRunning(true);
+        m_root->setInstallPaused(false);
+    }
+    upsertTransfer(package, name, 0, true);
+    const auto deb = safeCachePath(m_client.cacheDirectory() / "packages",
+                                   m_currentApp.package + "_" + m_currentApp.version, ".deb");
+    m_install.downloadId = m_client.download(appPackageUrl(defaultServerUrl(), m_currentApp), deb,
+                      [this, deb, package, name, token](bool ok, std::string, std::string error) {
+                          if (!installCurrent(token)) return;
+                          m_install.downloadId = 0;
+                          if (!ok) {
+                              finishInstall(token, false, error);
+                              return;
+                          }
+                          // The download is done; the installer reports no
+                          // numbers, so the same install switches to a busy
+                          // bar rather than disappearing.
+                          m_install.progress = kProgressBusy;
+                          m_install.phase = tr("Installing…");
+                          if (m_root) {
+                              m_root->broadcastInstallProgress(package, kProgressBusy);
+                              if (m_currentApp.package == package) {
+                                  m_root->setInstallProgress(kProgressBusy);
+                                  m_root->setInstallPhase(tr("Installing…"));
+                              }
+                          }
+                          m_installProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+                          m_installProcess->onFinished = [this, token](int code, bool crashed) {
+                              if (!installCurrent(token)) return;
+                              const bool ok = code == 0 && !crashed;
+                              finishInstall(token, ok, ok ? std::string{} : m_installProcess->standardError());
+                          };
+                          if (!m_installProcess->start("pkexec", {"/usr/local/bin/ssinstall", deb.string(), "--delete-after-install"}))
+                              finishInstall(token, false, tr("Could not start the installer."));
+                      },
+                      [this, package, name, token](double progress) {
+                          if (!installCurrent(token)) return;
+                          // The name belongs to this download, not to whatever
+                          // application the window happens to be showing now.
+                          upsertTransfer(package, name, progress, false);
+                          setInstallRunningProgress(progress);
+                      });
 }
 
 } // namespace AppStore
