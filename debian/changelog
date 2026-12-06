@@ -22,6 +22,19 @@ lingmo-appstore (1.6.5+lingmo1) unstable; urgency=medium
     an install action. A package whose desktop file name differs from the
     package name (google-chrome-stable) is found through the program its
     desktop entry runs.
+  * Featured cards, application lists, the category grid and the detail facts
+    reflow into fewer columns in a narrow window instead of squeezing names
+    and actions.
+  * Detail screenshots open in a lightbox: the arrow keys move between them
+    and a click or Esc closes it.
+  * A catalog row's action button now performs its Install, Update or Open
+    action directly instead of opening the details page. After a successful
+    install the detail page's primary button becomes Open.
+  * Downloads and Flatpak operations keep pause and cancel; pkexec/apt
+    operations show a busy state instead of controls they cannot honour.
+  * A long catalog section is split into pages of twelve, with Previous and
+    Next turners and the range shown ("1–12 / 30"), so the rows shown always
+    match the count above them.
 
  -- LingmoOS Contributors <lingmo@lingmo.org>  Sun, 06 Dec 2026 12:00:00 +0800
 

@@ -86,16 +86,23 @@ public:
     FeatureCard* left() const { return m_left; }
     FeatureCard* right() const { return m_right; }
 
-    SizeF sizeHint() const override { return {0, 150}; }
+    SizeF sizeHint() const override { return {0, heightForWidth(geometry().width)}; }
+    double heightForWidth(double width) const override { return width < 640 ? 316 : 150; }
 
 protected:
     void layout() override
     {
         const RectF r = localRect();
         const double gap = 16;
+        if (r.width < 640) {
+            // Stack the cards instead of squeezing a title beside the artwork.
+            m_left->setGeometry({0, 0, r.width, 150});
+            m_right->setGeometry({0, 166, r.width, 150});
+            return;
+        }
         const double width = std::max(0.0, (r.width - gap) / 2);
-        m_left->setGeometry({0, 0, width, r.height});
-        m_right->setGeometry({width + gap, 0, width, r.height});
+        m_left->setGeometry({0, 0, width, 150});
+        m_right->setGeometry({width + gap, 0, width, 150});
     }
 
 private:
@@ -126,6 +133,9 @@ DiscoverPage::DiscoverPage(CatalogClient& client)
     m_list->setLimit(8);
     m_list->onActivated = [this](const App& app) {
         if (onOpen) onOpen(app);
+    };
+    m_list->onAction = [this](const App& app) {
+        if (onAction) onAction(app);
     };
     m_status = body()->addChild<StatusLine>();
     m_status->setName("catalogStatus");
@@ -191,6 +201,9 @@ CategoriesPage::CategoriesPage(CatalogClient& client)
     m_list->onActivated = [this](const App& app) {
         if (onOpen) onOpen(app);
     };
+    m_list->onAction = [this](const App& app) {
+        if (onAction) onAction(app);
+    };
     body()->addBlock(m_grid);
     body()->addBlock(m_heading);
     body()->addBlock(m_list);
@@ -211,6 +224,69 @@ void CategoriesPage::setInstallProgress(const std::string& package, double progr
 
 // BrowsePage
 
+// The page turner under a section's list: Previous, the range shown, Next.
+// It exists only when the section runs to more than one page.
+class BrowsePage::Pager final : public View
+{
+public:
+    Pager()
+        : m_prev(addChild<Button>(tr("Previous")))
+        , m_label(addChild<Label>())
+        , m_next(addChild<Button>(tr("Next")))
+    {
+        setName("browsePager");
+        m_prev->setName("browsePrev");
+        m_next->setName("browseNext");
+        m_label->setName("browsePage");
+        m_label->setFontSize(12);
+        m_label->setColor(ColorRecipe(ColorId::DisabledText));
+        m_label->setTextAlignment(Label::TextAlignment::Center);
+        m_prev->onClicked = [this] {
+            if (onPrevious) onPrevious();
+        };
+        m_next->onClicked = [this] {
+            if (onNext) onNext();
+        };
+    }
+
+    std::function<void()> onPrevious;
+    std::function<void()> onNext;
+
+    void setPage(size_t page, size_t pages, size_t begin, size_t end, size_t total)
+    {
+        m_prev->setEnabled(page > 0);
+        m_next->setEnabled(page + 1 < pages);
+        if (begin >= end) {
+            m_label->setText({});
+            return;
+        }
+        m_label->setText(std::to_string(begin + 1) + "\u2013" + std::to_string(end) + " / " +
+                         std::to_string(total));
+    }
+
+    SizeF sizeHint() const override { return {0, 34}; }
+    double heightForWidth(double) const override { return 34; }
+
+protected:
+    void layout() override
+    {
+        const RectF r = localRect();
+        const double buttonWidth = 96;
+        const double buttonHeight = 30;
+        const double labelWidth = 120;
+        const double group = buttonWidth * 2 + labelWidth + 24;
+        const double x = std::max(0.0, (r.width - group) / 2);
+        m_prev->setGeometry({x, 2, buttonWidth, buttonHeight});
+        m_label->setGeometry({x + buttonWidth + 12, 8, labelWidth, 18});
+        m_next->setGeometry({x + buttonWidth + labelWidth + 24, 2, buttonWidth, buttonHeight});
+    }
+
+private:
+    Button* m_prev;
+    Label* m_label;
+    Button* m_next;
+};
+
 BrowsePage::BrowsePage(CatalogClient& client)
     : ScrollPage(16)
 {
@@ -222,26 +298,61 @@ BrowsePage::BrowsePage(CatalogClient& client)
     m_list = body()->addChild<AppListBlock>(client, defaultServerUrl());
     m_list->setName("sectionApplications");
     m_list->setColumns(2);
-    m_list->setLimit(40);
+    m_list->setLimit(m_pageSize);
     m_list->onActivated = [this](const App& app) {
         if (onOpen) onOpen(app);
     };
+    m_list->onAction = [this](const App& app) {
+        if (onAction) onAction(app);
+    };
+    m_pager = body()->addChild<Pager>();
+    m_pager->onPrevious = [this] {
+        if (m_page == 0) return;
+        --m_page;
+        applyPage();
+        scrollToTop();
+    };
+    m_pager->onNext = [this] {
+        ++m_page;
+        applyPage();
+        scrollToTop();
+    };
+    m_pager->setVisible(false);
     m_status = body()->addChild<StatusLine>();
     m_status->setName("catalogStatus");
     m_status->setVisible(false);
     body()->addBlock(m_count);
     body()->addBlock(m_list);
+    body()->addBlock(m_pager);
     body()->addBlock(m_status);
 }
 
 void BrowsePage::setApps(std::vector<App> apps)
 {
     m_apps = std::move(apps);
+    m_page = 0;
+    applyPage();
+}
+
+void BrowsePage::applyPage()
+{
+    const size_t pages = m_apps.empty() ? 1 : (m_apps.size() + m_pageSize - 1) / m_pageSize;
+    if (m_page >= pages) m_page = pages - 1;
+    const size_t begin = m_page * m_pageSize;
+    const size_t end = std::min(m_apps.size(), begin + m_pageSize);
+    std::vector<App> slice;
+    if (begin < m_apps.size()) slice.assign(m_apps.begin() + begin, m_apps.begin() + end);
+
     m_count->setText(m_apps.empty() ? std::string{}
                                     : m_apps.size() == 1 ? tr("1 application")
                                                          : std::to_string(m_apps.size()) + " " + tr("applications"));
     m_list->actionLabel = actionLabel;
-    m_list->setApps(m_apps);
+    m_list->setLimit(m_pageSize);
+    m_list->setApps(std::move(slice));
+    m_pager->setPage(m_page, pages, begin, end, m_apps.size());
+    m_pager->setVisible(pages > 1);
+    requestLayout();
+    if (window()) window()->requestLayout();
 }
 
 void BrowsePage::refreshActions() { m_list->refreshActions(); }
@@ -398,8 +509,11 @@ UpdatesPage::UpdatesPage()
     };
     m_empty->setName("updatesEmpty");
     m_empty->setText(tr("Everything is up to date."));
-    m_empty->setFontSize(13);
+    m_empty->setFontSize(15);
+    m_empty->setWeight(500);
     m_empty->setColor(ColorRecipe(ColorId::DisabledText));
+    m_empty->setTextAlignment(Label::TextAlignment::Center);
+    m_empty->setVerticallyCentered(true);
     m_empty->setVisible(false);
     m_list->setName("updatesList");
     m_list->setRowHeight(76);
@@ -474,8 +588,8 @@ void UpdatesPage::layout()
     m_count->setGeometry({0, 6, std::max(0.0, r.width - 124), 18});
     const double top = m_status->isVisible() ? 44 : 34;
     m_status->setGeometry({0, 18, r.width - 124, 22});
-    m_empty->setGeometry({0, top, r.width, 20});
     m_list->setGeometry({0, top, r.width, std::max(0.0, r.height - top)});
+    m_empty->setGeometry(m_list->geometry());
 }
 
 // ResultCard and ResultRow
@@ -508,7 +622,10 @@ public:
         m_preview->setFillMode(ImageView::FillMode::PreserveAspectCrop);
         m_preview->setCornerRadius(10);
         m_action->onClicked = [this] {
-            if (onActivated) onActivated();
+            if (onAction)
+                onAction();
+            else if (onActivated)
+                onActivated();
         };
         m_preview->setVisible(false);
         m_placeholder->setColor(ColorRecipe(ColorId::DisabledText));
@@ -518,6 +635,7 @@ public:
     ~ResultCard() override { m_alive.reset(); }
 
     std::function<void()> onActivated;
+    std::function<void()> onAction;
 
     void setActionText(std::string text) { m_action->setText(std::move(text)); }
 
@@ -638,19 +756,25 @@ class ResultRow final : public View
 {
 public:
     ResultRow(CatalogClient& client, std::function<void(const App&)> open,
-              std::function<std::string(const App&)> label)
+              std::function<std::string(const App&)> label, std::function<void(const App&)> action)
         : m_open(std::move(open))
         , m_label(std::move(label))
+        , m_action(std::move(action))
     {
         m_left = addChild<ResultCard>(client);
         m_right = addChild<ResultCard>(client);
     }
 
-    void bind(const std::vector<App>& apps, const std::map<std::string, double>& displays, size_t row)
+    void bind(const std::vector<App>& apps, const std::map<std::string, double>& displays, size_t row, int columns)
     {
-        const size_t left = row * 2;
+        m_columns = columns;
+        const size_t left = row * size_t(columns);
         bindCard(m_left, apps, displays, left);
-        bindCard(m_right, apps, displays, left + 1);
+        if (columns == 2)
+            bindCard(m_right, apps, displays, left + 1);
+        else
+            m_right->setVisible(false);
+        requestLayout();
     }
 
     void setProgress(size_t side, double progress)
@@ -662,6 +786,11 @@ protected:
     void layout() override
     {
         const RectF r = localRect();
+        if (m_columns == 1) {
+            m_left->setGeometry(r);
+            m_right->setVisible(false);
+            return;
+        }
         const double gap = 28;
         const double width = std::max(0.0, (r.width - gap) / 2);
         m_left->setGeometry({0, 0, width, r.height});
@@ -683,12 +812,17 @@ private:
         card->onActivated = [open = m_open, app] {
             if (open) open(app);
         };
+        card->onAction = [action = m_action, app] {
+            if (action) action(app);
+        };
     }
 
     ResultCard* m_left;
     ResultCard* m_right;
+    int m_columns = 2;
     std::function<void(const App&)> m_open;
     std::function<std::string(const App&)> m_label;
+    std::function<void(const App&)> m_action;
 };
 
 } // namespace
@@ -699,12 +833,20 @@ ResultsPage::ResultsPage(CatalogClient& client)
     : m_client(client)
     , m_list(addChild<ListView>())
     , m_summary(addChild<Label>())
+    , m_empty(addChild<Label>(tr("No applications found.")))
     , m_status(addChild<StatusLine>())
 {
     setName("resultsPage");
     m_summary->setName("resultsSummary");
     m_summary->setFontSize(12);
     m_summary->setColor(ColorRecipe(ColorId::DisabledText));
+    m_empty->setName("resultsEmpty");
+    m_empty->setFontSize(15);
+    m_empty->setWeight(500);
+    m_empty->setColor(ColorRecipe(ColorId::DisabledText));
+    m_empty->setTextAlignment(Label::TextAlignment::Center);
+    m_empty->setVerticallyCentered(true);
+    m_empty->setVisible(false);
     m_status->setName("resultsStatus");
     m_status->setVisible(false);
     m_status->onRetry = [this] {
@@ -720,10 +862,13 @@ ResultsPage::ResultsPage(CatalogClient& client)
                                            },
                                            [this](const App& app) {
                                                return actionLabel ? actionLabel(app) : tr("Get");
+                                           },
+                                           [this](const App& app) {
+                                               if (onAction) onAction(app);
                                            });
     };
     m_list->bindItem = [this](View* item, size_t row) {
-        static_cast<ResultRow*>(item)->bind(m_apps, m_displays, row);
+        static_cast<ResultRow*>(item)->bind(m_apps, m_displays, row, m_compact ? 1 : 2);
     };
 }
 
@@ -739,8 +884,9 @@ void ResultsPage::setInstallProgress(const std::string& package, double progress
     // also applied when a row is rebound as the list scrolls.
     for (size_t i = 0; i < m_apps.size(); ++i) {
         if (m_apps[i].package != package) continue;
-        if (View* item = m_list->itemForRow(i / 2))
-            static_cast<ResultRow*>(item)->setProgress(i % 2, progress);
+        const int columns = m_compact ? 1 : 2;
+        if (View* item = m_list->itemForRow(i / columns))
+            static_cast<ResultRow*>(item)->setProgress(i % columns, progress);
     }
 }
 
@@ -751,18 +897,20 @@ void ResultsPage::setQuery(std::string query)
     m_list->setRowCount(0);
     m_list->reload();
     m_summary->setText({});
+    m_empty->setVisible(false);
     requestLayout();
 }
 
 void ResultsPage::setApps(std::vector<App> apps)
 {
     m_apps = std::move(apps);
-    m_list->setRowCount((m_apps.size() + 1) / 2);
+    m_list->setRowCount((m_apps.size() + (m_compact ? 0 : 1)) / (m_compact ? 1 : 2));
     m_list->reload();
     m_list->setScrollPosition({0, 0});
     m_summary->setText(m_apps.empty() ? std::string{}
                                      : m_apps.size() == 1 ? tr("1 result")
                                                           : std::to_string(m_apps.size()) + " " + tr("results"));
+    m_empty->setVisible(m_apps.empty() && !m_query.empty() && !m_status->isVisible());
     requestLayout();
     requestPaint();
 }
@@ -773,6 +921,7 @@ void ResultsPage::setStatus(std::string text)
 {
     m_status->setText(std::move(text));
     m_status->setVisible(!m_status->text().empty());
+    m_empty->setVisible(m_apps.empty() && !m_query.empty() && !m_status->isVisible());
     requestLayout();
 }
 
@@ -781,10 +930,18 @@ void ResultsPage::setRetryVisible(bool visible) { m_status->setRetryVisible(visi
 void ResultsPage::layout()
 {
     const RectF r = localRect();
+    const bool compact = r.width < 640;
+    if (compact != m_compact) {
+        m_compact = compact;
+        m_list->setRowHeight(compact ? 156 : 268);
+        m_list->setRowCount((m_apps.size() + (compact ? 0 : 1)) / (compact ? 1 : 2));
+        m_list->reload();
+    }
     m_summary->setGeometry({0, 0, r.width, 18});
     m_status->setGeometry({0, 0, r.width, 18});
     const double top = m_summary->text().empty() ? 0 : 28;
     m_list->setGeometry({0, top, r.width, std::max(0.0, r.height - top)});
+    m_empty->setGeometry(m_list->geometry());
 }
 
 // DetailPage::Header
@@ -826,21 +983,28 @@ public:
         // cancel in the strip at its right.
         m_action->onClicked = [this] {
             if (m_running) {
+                if (!m_controllable) return;
                 if (m_paused) {
                     if (onResume) onResume();
                 } else if (onPause) {
                     onPause();
                 }
+            } else if (m_action->mode() == InstallButton::Mode::Installed) {
+                // Installed is a terminal state, never another install. When
+                // the application has a desktop entry the same primary button
+                // becomes Open; otherwise it is a disabled state indicator.
+                if (m_openable && onOpen) onOpen();
             } else if (onInstall) {
                 onInstall();
             }
         };
         m_action->onCancel = [this] {
-            if (m_running && onCancel) onCancel();
+            if (m_running && m_controllable && onCancel) onCancel();
         };
     }
 
     std::function<void()> onInstall;
+    std::function<void()> onOpen;
     std::function<void()> onPause;
     std::function<void()> onResume;
     std::function<void()> onCancel;
@@ -856,7 +1020,34 @@ public:
         requestPaint();
     }
 
-    void setEnabled(bool enabled) { m_action->setEnabled(enabled); }
+    void setEnabled(bool enabled)
+    {
+        m_enabled = enabled;
+        updateEnabled();
+    }
+
+    void setOpenable(bool openable)
+    {
+        m_openable = openable;
+        m_action->setOpenAction(openable);
+        updateEnabled();
+    }
+
+    void updateEnabled()
+    {
+        // An installed application without a launcher is a state, not a dead
+        // button that still reacts to clicks. Open remains available while an
+        // unrelated package operation is running.
+        m_action->setEnabled(m_running ? m_controllable
+                                      : (m_action->mode() == InstallButton::Mode::Installed ? m_openable : m_enabled));
+    }
+
+    void setControllable(bool controllable)
+    {
+        m_controllable = controllable;
+        m_action->setControllable(controllable);
+        updateEnabled();
+    }
 
     void setOffer(InstallButton::Mode mode, std::string label)
     {
@@ -867,6 +1058,7 @@ public:
         m_action->setRunning(false);
         m_action->setMode(mode);
         m_action->setLabel(std::move(label));
+        updateEnabled();
         m_progress->setVisible(false);
         m_progress->setIndeterminate(false);
         m_progressValue = kProgressHidden;
@@ -910,12 +1102,13 @@ public:
             return;
         m_running = running;
         m_action->setRunning(running);
-        m_action->setEnabled(true);
+        updateEnabled();
         if (!running) m_paused = false;
     }
 
     void setPaused(bool paused)
     {
+        if (!m_controllable) return;
         m_paused = paused;
         m_action->setPaused(paused);
     }
@@ -959,6 +1152,9 @@ private:
     std::string m_phaseText;
     bool m_running = false;
     bool m_paused = false;
+    bool m_openable = false;
+    bool m_enabled = true;
+    bool m_controllable = true;
 };
 
 // DetailPage::LibraryActions
@@ -967,28 +1163,21 @@ class DetailPage::LibraryActions final : public View
 {
 public:
     LibraryActions()
-        : m_open(addChild<Button>(tr("Open")))
-        , m_uninstall(addChild<Button>(tr("Uninstall")))
+        : m_uninstall(addChild<Button>(tr("Uninstall")))
     {
         setName("detailLibraryActions");
-        m_open->setName("detailOpen");
         m_uninstall->setName("detailUninstall");
-        m_open->onClicked = [this] {
-            if (onOpen) onOpen();
-        };
         m_uninstall->onClicked = [this] {
             if (onUninstall) onUninstall();
         };
         setVisible(false);
     }
 
-    std::function<void()> onOpen;
     std::function<void()> onUninstall;
 
-    void setActions(bool installed, bool launchable)
+    void setInstalled(bool installed)
     {
         setVisible(installed);
-        m_open->setVisible(installed && launchable);
         m_uninstall->setVisible(installed);
         requestLayout();
     }
@@ -1003,17 +1192,10 @@ public:
 protected:
     void layout() override
     {
-        double x = 0;
-        const double gap = 10;
-        if (m_open->isVisible()) {
-            m_open->setGeometry({x, 0, 88, 32});
-            x += 88 + gap;
-        }
-        m_uninstall->setGeometry({x, 0, 108, 32});
+        m_uninstall->setGeometry({0, 0, 108, 32});
     }
 
 private:
-    Button* m_open;
     Button* m_uninstall;
 };
 
@@ -1037,6 +1219,9 @@ DetailPage::DetailPage(CatalogClient& client)
     m_header->onInstall = [this] {
         if (onInstall) onInstall();
     };
+    m_header->onOpen = [this] {
+        if (onOpen) onOpen();
+    };
     m_header->onPause = [this] {
         if (onPause) onPause();
     };
@@ -1045,9 +1230,6 @@ DetailPage::DetailPage(CatalogClient& client)
     };
     m_header->onCancel = [this] {
         if (onCancel) onCancel();
-    };
-    m_actions->onOpen = [this] {
-        if (onOpen) onOpen();
     };
     m_actions->onUninstall = [this] {
         if (onUninstall) onUninstall();
@@ -1076,7 +1258,8 @@ void DetailPage::setApp(const App& app, const std::string& server)
 
 void DetailPage::setLibraryActions(bool installed, bool launchable)
 {
-    m_actions->setActions(installed, launchable);
+    m_header->setOpenable(installed && launchable);
+    m_actions->setInstalled(installed);
 }
 
 void DetailPage::setInstallEnabled(bool enabled) { m_header->setEnabled(enabled); }
@@ -1087,6 +1270,7 @@ void DetailPage::setInstallOffer(InstallButton::Mode mode, std::string label)
 void DetailPage::setInstallPhase(std::string text) { m_header->setPhase(std::move(text)); }
 void DetailPage::setInstallProgress(double progress) { m_header->setProgress(progress); }
 void DetailPage::setInstallRunning(bool running) { m_header->setRunning(running); }
+void DetailPage::setInstallControllable(bool controllable) { m_header->setControllable(controllable); }
 void DetailPage::setInstallPaused(bool paused) { m_header->setPaused(paused); }
 
 void DetailPage::scrollToTop() { m_scroll->setScrollPosition({0, 0}); }
@@ -1179,10 +1363,11 @@ protected:
     void layout() override
     {
         const RectF r = localRect();
-        m_icon->setGeometry({0, std::round((r.height - 36) / 2), 36, 36});
-        m_image->setGeometry({0, std::round((r.height - 36) / 2), 36, 36});
+        const bool compact = r.width < 520;
+        m_icon->setGeometry({0, compact ? 16 : std::round((r.height - 36) / 2), 36, 36});
+        m_image->setGeometry({0, compact ? 16 : std::round((r.height - 36) / 2), 36, 36});
         double x = r.width;
-        const double y = std::round((r.height - 28) / 2);
+        const double y = compact ? r.height - 36 : std::round((r.height - 28) / 2);
         if (m_remove->isVisible()) {
             x -= 96;
             m_remove->setGeometry({x, y, 96, 28});
@@ -1198,9 +1383,11 @@ protected:
             m_open->setGeometry({x, y, 64, 28});
             x -= 8;
         }
-        const double textWidth = std::max(0.0, x - 52 - 8);
-        m_name->setGeometry({52, 14, textWidth, 20});
-        m_meta->setGeometry({52, 38, textWidth, 18});
+        // In a narrow row the actions move below the text, leaving the full
+        // width for the application's name instead of truncating it.
+        const double textWidth = compact ? std::max(0.0, r.width - 52) : std::max(0.0, x - 52 - 8);
+        m_name->setGeometry({52, compact ? 10.0 : 14.0, textWidth, 20});
+        m_meta->setGeometry({52, compact ? 32.0 : 38.0, textWidth, 18});
     }
 
     void paint(Painter& painter) override
@@ -1227,6 +1414,7 @@ InstalledPage::InstalledPage()
     : m_count(addChild<Label>())
     , m_search(addChild<SearchField>(tr("Search installed applications")))
     , m_status(addChild<StatusLine>())
+    , m_empty(addChild<Label>())
     , m_list(addChild<ListView>())
 {
     setName("installedPage");
@@ -1237,6 +1425,13 @@ InstalledPage::InstalledPage()
     m_search->onTextChanged = [this] { applyFilter(); };
     m_status->setName("installedStatus");
     m_status->setVisible(false);
+    m_empty->setName("installedEmpty");
+    m_empty->setFontSize(15);
+    m_empty->setWeight(500);
+    m_empty->setColor(ColorRecipe(ColorId::DisabledText));
+    m_empty->setTextAlignment(Label::TextAlignment::Center);
+    m_empty->setVerticallyCentered(true);
+    m_empty->setVisible(false);
     m_list->setName("installedList");
     m_list->setRowHeight(72);
     m_list->setMargins({0, 4, 0, 12});
@@ -1283,6 +1478,8 @@ void InstalledPage::applyFilter()
         m_count->setText(tr("Installed applications") + "  " + std::to_string(m_allApps.size()));
     else
         m_count->setText(std::to_string(m_apps.size()) + " / " + std::to_string(m_allApps.size()));
+    m_empty->setText(m_allApps.empty() ? tr("No applications installed.") : tr("No matching applications."));
+    m_empty->setVisible(m_apps.empty() && !m_status->isVisible());
     m_list->setRowCount(m_apps.size());
     m_list->reload();
     requestLayout();
@@ -1292,6 +1489,7 @@ void InstalledPage::setStatus(std::string text)
 {
     m_status->setText(std::move(text));
     m_status->setVisible(!m_status->text().empty());
+    m_empty->setVisible(m_apps.empty() && !m_status->isVisible());
     requestLayout();
 }
 
@@ -1305,11 +1503,18 @@ void InstalledPage::setBusy(std::string package, std::string phase)
 void InstalledPage::layout()
 {
     const RectF r = localRect();
+    const bool compact = r.width < 520;
+    if (compact != m_compact) {
+        m_compact = compact;
+        m_list->setRowHeight(compact ? 92 : 72);
+        m_list->reload();
+    }
     m_count->setGeometry({0, 8, std::max(0.0, r.width - 260), 18});
     m_search->setGeometry({std::max(0.0, r.width - 240), 0, 240, 30});
     m_status->setGeometry({0, 32, r.width, 22});
     const double top = m_status->isVisible() ? 58 : 38;
     m_list->setGeometry({0, top, r.width, std::max(0.0, r.height - top)});
+    m_empty->setGeometry(m_list->geometry());
 }
 
 } // namespace AppStore

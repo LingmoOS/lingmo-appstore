@@ -352,6 +352,10 @@ msgid "results"
 msgstr "个结果"
 
 #: src/storepages.cpp
+msgid "No applications found."
+msgstr "未找到应用。"
+
+#: src/storepages.cpp
 msgid "Install"
 msgstr "安装"
 
@@ -366,6 +370,26 @@ msgstr "关于此应用"
 #: src/storepages.cpp
 msgid "Preview"
 msgstr "预览"
+
+#: src/storeviews.cpp
+msgid "Screenshot"
+msgstr "截图"
+
+#: src/storeviews.cpp
+msgid "Click or press Esc to close"
+msgstr "点击或按 Esc 关闭"
+
+#: src/storeviews.cpp
+msgid "Loading screenshot…"
+msgstr "正在加载截图…"
+
+#: src/storepages.cpp
+msgid "Previous"
+msgstr "上一页"
+
+#: src/storepages.cpp
+msgid "Next"
+msgstr "下一页"
 
 #: src/storepages.cpp
 msgid "Uninstall"

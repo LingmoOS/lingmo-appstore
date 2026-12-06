@@ -20,11 +20,11 @@ local menu fallback.
 
 | Page | Content |
 | --- | --- |
-| Discover | A featured application, two recommendations and a two-column editors' pick list |
-| Create, Work, Games, Develop | The applications of the section's categories |
-| Categories | A three-column category grid and a picks list |
-| Search results | Two-column cards with a preview picture |
-| Application | Icon and name, install action, Open and Uninstall once installed, facts strip with the source, about section, screenshots |
+| Discover | A featured application, two recommendations and a responsive editors' pick list |
+| Create, Work, Games, Develop | The applications of the section's categories, twelve to a page with Previous/Next turners and the range (for example 1–12 / 30) under the total count |
+| Categories | A responsive category grid and a picks list |
+| Search results | Responsive cards with a preview picture, one column in a narrow window |
+| Application | Icon and name, an Install/Update/Open primary action, Uninstall once installed, facts strip with the source, about section, screenshots that open in a lightbox |
 | Updates | The applications with a newer version, a single update action, update all, and an up-to-date empty state |
 | Installed | The installed applications with a page search, Open, Update and a confirmed Uninstall |
 
@@ -53,10 +53,15 @@ update`; Flatpak depends on its local remote summary.
 
 Only one install, update or uninstall runs at a time; a second request is
 refused with a toast. A batch defers the installed and updates reload until it
-ends.
+ends. Downloads and Flatpak operations offer pause/cancel controls; a
+pkexec/apt operation shows its busy state without claiming that its child
+process tree can be safely paused or cancelled.
 
 The installed set is read when the window opens and on Refresh, so catalog rows
-and the application page show Installed or Update instead of an install action.
+and the application page offer Install, Update or Open as appropriate. Catalog
+action buttons execute that action directly; clicking the rest of a row opens
+its details. After a package operation the desktop registry is scanned again,
+so a newly installed application reliably gains its Open action.
 A package whose desktop file name differs from its package name
 (`google-chrome-stable` ships `google-chrome.desktop`) is matched through the
 program its desktop entry runs.
@@ -67,8 +72,6 @@ A section holds every catalog, alternating entries so a page shows more than
 the first source's share. An application page carries the origin badges of the
 repositories that publish it:
 
-| Badge | Repository | Icon |
-| --- | --- | --- |
 | Badge | Repository | Icon |
 | --- | --- | --- |
 | Official | the Spark Store catalog and r2packages.lingmo.org — the same repository | the check mark in `data/verify.svg` |

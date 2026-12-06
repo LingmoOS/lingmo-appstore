@@ -122,6 +122,9 @@ private:
     // update runs on.
     void performUpdate(const InstalledApp& app);
     void loadUpdates();
+    // A package operation changes both the package database and the desktop
+    // entries. Refresh both, including the registry's asynchronous rescan.
+    void refreshAfterSystemChange();
     void computeUpdates(uint64_t generation);
     void startBatchItem();
     void finishBatchItem(bool ok, const std::string& name);
@@ -132,6 +135,9 @@ private:
     void showToast(std::string message);
     void performUninstall(const std::string& package, Source source);
     void openCurrentApp();
+    // Executes a catalog row's advertised action instead of using the action
+    // button as another way to open the details page.
+    void activateAppAction(App app);
     void uninstallCurrentApp();
     const InstalledApp* installedAppFor(const std::string& package) const;
     void publishUpdates();
@@ -229,13 +235,14 @@ private:
         std::string outcomeText;
         // A running update (not a fresh install), and whether a batch owns it.
         bool update = false;
+        bool controllable = true;
     };
     InstallState m_install;
     uint64_t m_installToken = 0;
 
     // Starts a fresh install and invalidates every callback of the old one.
     uint64_t beginInstall(const std::string& package, const std::string& name, double progress,
-                          const std::string& phase);
+                          const std::string& phase, bool controllable = true);
     bool installCurrent(uint64_t token) const;
     // Whether the install's caption (running phase or final outcome) should
     // win over a "Loading…" note for this application's detail page.
@@ -265,6 +272,7 @@ private:
     std::unique_ptr<SystemTray> m_tray;
     std::unique_ptr<Lingmo::ui::Toast> m_toast;
     Lingmo::base::Subscription m_menuAvailability;
+    Lingmo::base::Subscription m_registryRefresh;
     // Reads the archives' indexes while the window is opening: they are large
     // and the first page would otherwise wait for them.
     std::thread m_aptWarmup;

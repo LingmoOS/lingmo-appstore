@@ -18,6 +18,7 @@
 namespace Lingmo::ui {
 class BusyIndicator;
 class Button;
+class DialogWindow;
 class HeaderButton;
 class ImageView;
 class Label;
@@ -108,12 +109,18 @@ public:
     // Installed is a quiet outline with a check mark.
     void setMode(Mode mode);
     Mode mode() const { return m_mode; }
+    // The installed state can be an Open action instead of a checked,
+    // non-launchable status indicator.
+    void setOpenAction(bool open);
     void setEnabled(bool enabled);
 
     // Turns the single button into the running install's control and back.
     // There are no separate pause/cancel buttons: the label reads
     // "Pause"/"Resume" and the right-hand strip cancels the install.
     void setRunning(bool running);
+    // Downloads and Flatpak can be paused/cancelled; a pkexec/apt child tree
+    // cannot safely offer the same controls.
+    void setControllable(bool controllable);
     void setPaused(bool paused);
 
     Lingmo::ui::SizeF sizeHint() const override;
@@ -135,9 +142,11 @@ private:
     Lingmo::ui::Label* m_label;
     std::string m_restingLabel;
     Mode m_mode = Mode::Install;
+    bool m_openAction = false;
     bool m_enabled = true;
     bool m_running = false;
     bool m_paused = false;
+    bool m_controllable = true;
     bool m_hovered = false;
     bool m_pressed = false;
     bool m_pressedCancel = false;
@@ -212,6 +221,9 @@ public:
     // action button. Accepts kProgressBusy and kProgressHidden.
     void setProgress(double progress);
     std::function<void()> onActivated;
+    // The button performs its advertised Install/Update/Open action; clicking
+    // elsewhere in the row opens the application's page.
+    std::function<void()> onAction;
 
     Lingmo::ui::SizeF sizeHint() const override { return {0, 84}; }
     bool acceptsPointer() const override { return true; }
@@ -238,7 +250,7 @@ private:
     bool m_pressed = false;
 };
 
-// A category entry of the three-column grid.
+// A category entry of the responsive category grid.
 class CategoryCell final : public Lingmo::ui::View
 {
 public:
@@ -267,7 +279,8 @@ private:
     bool m_separator = true;
 };
 
-// The catalog's categories, three to a row, with a rule under each entry.
+// The catalog's categories: three to a row, two in a narrow window, with a
+// rule under each entry.
 class CategoryGrid final : public Lingmo::ui::View
 {
 public:
@@ -282,7 +295,6 @@ protected:
 
 private:
     std::vector<CategoryCell*> m_cells;
-    int m_columns = 3;
 };
 
 // The hairline strip of facts under an application's name.
@@ -292,7 +304,8 @@ public:
     StatsStrip();
     void setApp(const App& app);
 
-    Lingmo::ui::SizeF sizeHint() const override { return {0, 72}; }
+    Lingmo::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
 
 protected:
     void layout() override;
@@ -420,7 +433,8 @@ public:
     // list; a negative value clears it. No row for the package does nothing.
     void setInstallProgress(const std::string& package, double progress);
     std::function<void(const App&)> onActivated;
-    // The label of a row's action: Get, Update or Installed, by install state.
+    std::function<void(const App&)> onAction;
+    // The label of a row's action: Install, Update, Open or Installed.
     std::function<std::string(const App&)> actionLabel;
     // Re-applies the action labels after the installed set changed.
     void refreshActions();
@@ -438,6 +452,7 @@ private:
     std::vector<AppListCell*> m_cells;
     // The progress each package shows, reapplied after the rows are rebound.
     std::map<std::string, double> m_progress;
+    int columnsForWidth(double width) const;
     int m_columns = 2;
     size_t m_limit = 24;
 };
@@ -458,11 +473,21 @@ protected:
 
 private:
     class StripContent;
+    class ScreenshotViewer;
+
+    void openViewer(size_t index);
+    void showViewer(size_t index);
+
     CatalogClient& m_client;
     Lingmo::ui::ScrollView* m_scroll;
     StripContent* m_row;
     std::vector<Lingmo::ui::ImageView*> m_images;
+    std::vector<std::string> m_paths;
+    std::string m_appName;
     size_t m_count = 0;
+    size_t m_viewerIndex = 0;
+    std::unique_ptr<Lingmo::ui::DialogWindow> m_viewer;
+    ScreenshotViewer* m_viewerContent = nullptr;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 };
 
@@ -510,6 +535,8 @@ public:
     };
 
     Body* body() const { return m_body; }
+    // Returns the page to its first block, as after turning to a new page.
+    void scrollToTop();
 
 protected:
     void layout() override;

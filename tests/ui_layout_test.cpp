@@ -9,6 +9,7 @@
 #include "ui/window.h"
 
 #include <cassert>
+#include <cstdio>
 #include <sstream>
 #include <string>
 
@@ -42,6 +43,30 @@ Element element(const std::string& dump, const std::string& name)
         numbers >> x >> y >> width >> height;
         result.found = true;
         result.hidden = line.find(" hidden") != std::string::npos;
+        result.geometry = {x, y, width, height};
+        return result;
+    }
+    return result;
+}
+
+// The same element with its geometry in window coordinates: device geometry
+// is absolute, where logical one is relative to the parent.
+Element deviceElement(const std::string& dump, const std::string& name)
+{
+    Element result;
+    std::istringstream lines(dump);
+    std::string line;
+    const std::string needle = "\"" + name + "\"";
+    while (std::getline(lines, line)) {
+        const size_t at = line.find(needle);
+        if (at == std::string::npos) continue;
+        if (line.find(" hidden") != std::string::npos) continue;
+        const size_t device = line.find(" device ");
+        if (device == std::string::npos || device < at) continue;
+        std::istringstream numbers(line.substr(device + 8));
+        double x = 0, y = 0, width = 0, height = 0;
+        numbers >> x >> y >> width >> height;
+        result.found = true;
         result.geometry = {x, y, width, height};
         return result;
     }
@@ -87,6 +112,7 @@ void assertHidden(const std::string& dump, const std::string& name)
 void assertNotVisible(const std::string& dump, const std::string& name)
 {
     const Element found = element(dump, name);
+    if (found.found && !found.hidden) std::fprintf(stderr, "Unexpectedly visible: %s\n", name.c_str());
     assert(!found.found || found.hidden);
 }
 
@@ -97,6 +123,39 @@ size_t countVisible(const std::string& dump, const std::string& name)
     std::string line;
     const std::string needle = "\"" + name + "\"";
     while (std::getline(lines, line)) {
+        if (line.find(needle) == std::string::npos) continue;
+        if (line.find(" hidden") != std::string::npos) continue;
+        if (line.find(" logical ") == std::string::npos) continue;
+        ++count;
+    }
+    return count;
+}
+
+// Counts the shown `name` descendants of `scope`, as the dump's indentation
+// nests them; other pages keep their own copies of the same row name. A name
+// with "::" is a view type, which the dump prints without quotes.
+size_t countVisibleUnder(const std::string& dump, const std::string& scope, const std::string& name)
+{
+    std::istringstream lines(dump);
+    std::string line;
+    size_t count = 0;
+    bool inScope = false;
+    size_t scopeIndent = 0;
+    const std::string scopeNeedle = "\"" + scope + "\"";
+    const std::string needle = name.find("::") == std::string::npos ? "\"" + name + "\"" : name;
+    while (std::getline(lines, line)) {
+        const size_t indent = line.find_first_not_of(' ');
+        if (indent == std::string::npos) continue;
+        if (!inScope) {
+            if (line.find(scopeNeedle) == std::string::npos) continue;
+            inScope = true;
+            scopeIndent = indent;
+            continue;
+        }
+        if (indent <= scopeIndent) {
+            inScope = false;
+            continue;
+        }
         if (line.find(needle) == std::string::npos) continue;
         if (line.find(" hidden") != std::string::npos) continue;
         if (line.find(" logical ") == std::string::npos) continue;
@@ -297,7 +356,8 @@ int main(int argc, char** argv)
     TestInput::typeKey(window.window(), key::Escape);
     window.window().grab(0);
 
-    // Once the application is installed its page offers Open and Uninstall.
+    // Once installed, the primary action is Open and the separate block only
+    // offers Uninstall; there is no duplicate Open button.
     AppStore::InstalledApp installedExample;
     installedExample.source = AppStore::Source::Official;
     installedExample.package = "org.example.app";
@@ -316,8 +376,28 @@ int main(int argc, char** argv)
     window.openApp(sampleApp());
     window.window().grab(0);
     const std::string installedDetailDump = window.window().layoutDump();
-    visible(installedDetailDump, "detailOpen");
+    assertNotVisible(installedDetailDump, "detailOpen");
     visible(installedDetailDump, "detailUninstall");
+    // The primary button is Open after installation. Activating it must not
+    // enter the installer again (the registry has no real example entry, so
+    // this also exercises the harmless launch-failure path).
+    const Element installedDetailPage = visible(installedDetailDump, "detailPage");
+    const Element primaryAction = visible(installedDetailDump, "applicationInstall");
+    TestInput::click(window.window(),
+                     {232 + installedDetailPage.geometry.x + primaryAction.geometry.x + primaryAction.geometry.width / 2,
+                      installedDetailPage.geometry.y + primaryAction.geometry.y + primaryAction.geometry.height / 2});
+    window.window().grab(0);
+    assert(!window.installRunning());
+    // Without a desktop entry the primary button is a disabled Installed
+    // status, but it still must not fall through to another installation.
+    installedExample.desktopId.clear();
+    window.useInstalled({installedExample});
+    window.window().grab(0);
+    TestInput::click(window.window(),
+                     {232 + installedDetailPage.geometry.x + primaryAction.geometry.x + primaryAction.geometry.width / 2,
+                      installedDetailPage.geometry.y + primaryAction.geometry.y + primaryAction.geometry.height / 2});
+    window.window().grab(0);
+    assert(!window.installRunning());
     TestInput::typeKey(window.window(), key::Escape);
     window.window().grab(0);
 
@@ -332,4 +412,76 @@ int main(int argc, char** argv)
     assert(narrowTitle.geometry.x + narrowTitle.geometry.width <= narrowRefresh.geometry.x);
     const Element narrowPage = visible(narrowDump, "discoverPage");
     assert((narrowPage.geometry == RectF{34, 62, 980 - 232 - 2 * 34, 640 - 62 - 20}));
+
+    // At a genuinely narrow content width the featured cards and application
+    // rows become one column; their names keep useful room instead of being
+    // squeezed beside a second column.
+    std::vector<App> catalog;
+    for (int i = 0; i < 4; ++i) {
+        App app = sampleApp();
+        app.package += "." + std::to_string(i);
+        app.name += " " + std::to_string(i);
+        catalog.push_back(app);
+    }
+    window.useCatalog(catalog);
+    window.window().resize({720, 640});
+    clickSidebar(window, 0);
+    const std::string compactHomeDump = window.window().layoutDump();
+    assert(visible(compactHomeDump, "featureTitle").geometry.width > 250);
+    assert(visible(compactHomeDump, "applicationName").geometry.width > 240);
+
+    clickSidebar(window, 5);
+    const std::string compactCategoriesDump = window.window().layoutDump();
+    // Twelve categories occupy six rows in two columns rather than four in
+    // three. The long heading also gets the width its empty note never uses.
+    assert(visible(compactCategoriesDump, "categoryGrid").geometry.height == 274);
+
+    window.openApp(catalog.front());
+    window.window().grab(0);
+    const std::string compactDetailDump = window.window().layoutDump();
+    assert(visible(compactDetailDump, "applicationMetadata").geometry.height == 116);
+
+    window.useInstalled({beta});
+    clickSidebar(window, 7);
+    window.window().grab(0);
+    const std::string compactInstalledDump = window.window().layoutDump();
+    // The actions move below the name and meta in a compact installed row.
+    assert(visible(compactInstalledDump, "installedApplication").geometry.height == 92);
+
+    // A long section is laid out a page at a time: the list holds the page's
+    // twelve applications and the turner moves between the pages.
+    std::vector<App> many;
+    for (int i = 0; i < 30; ++i) {
+        App app = sampleApp();
+        app.package = "org.example.music." + std::to_string(i);
+        app.name = "Song App " + std::to_string(i);
+        app.category = "music";
+        many.push_back(app);
+    }
+    window.window().resize({1180, 800});
+    window.useCatalog(many);
+    clickSidebar(window, 1); // Create: graphics, music and video.
+    window.window().grab(0);
+    const std::string firstPageDump = window.window().layoutDump();
+    assert(countVisibleUnder(firstPageDump, "browsePage", "AppStore::AppListCell") == 12);
+    visible(firstPageDump, "browsePager");
+    visible(firstPageDump, "browsePrev");
+    visible(firstPageDump, "browseNext");
+
+    const auto clickPager = [&](const char* button) {
+        const std::string before = window.window().layoutDump();
+        const Element target = deviceElement(before, button);
+        assert(target.found);
+        TestInput::click(window.window(),
+                         {target.geometry.x + target.geometry.width / 2,
+                          target.geometry.y + target.geometry.height / 2});
+        window.window().grab(0);
+        return window.window().layoutDump();
+    };
+    const std::string secondPageDump = clickPager("browseNext");
+    assert(countVisibleUnder(secondPageDump, "browsePage", "AppStore::AppListCell") == 12);
+    const std::string thirdPageDump = clickPager("browseNext");
+    assert(countVisibleUnder(thirdPageDump, "browsePage", "AppStore::AppListCell") == 6);
+    const std::string backPageDump = clickPager("browsePrev");
+    assert(countVisibleUnder(backPageDump, "browsePage", "AppStore::AppListCell") == 12);
 }

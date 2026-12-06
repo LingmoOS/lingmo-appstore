@@ -424,6 +424,11 @@ public:
         // The rows of every catalog page name the install state of an
         // application, so an installed one stops offering to install.
         const auto actionLabel = [this](const App& app) { return m_owner.installLabelFor(app); };
+        const auto action = [this](const App& app) { m_owner.activateAppAction(app); };
+        m_discover->onAction = action;
+        m_categories->onAction = action;
+        m_browse->onAction = action;
+        m_results->onAction = action;
         m_discover->actionLabel = actionLabel;
         m_categories->actionLabel = actionLabel;
         m_browse->actionLabel = actionLabel;
@@ -508,7 +513,7 @@ public:
     void showDetail(const App& app)
     {
         m_detail->setApp(app, defaultServerUrl());
-        m_detail->setInstallOffer(m_owner.installModeFor(app), m_owner.installLabelFor(app));
+        m_detail->setInstallOffer(m_owner.installModeFor(app), detailInstallLabel(app));
         refreshLibraryActions();
         m_owner.restoreInstallStateToDetail();
         m_detail->scrollToTop();
@@ -519,6 +524,19 @@ public:
     {
         const InstalledApp* installed = m_owner.installedAppFor(m_owner.m_currentApp.package);
         m_detail->setLibraryActions(installed != nullptr, installed != nullptr && !installed->desktopId.empty());
+    }
+
+    std::string detailInstallLabel(const App& app)
+    {
+        // The detail page's primary action closes the installation loop:
+        // Install/Update while possible, Open once the application is usable.
+        // Catalog rows still say Installed because activating a row opens the
+        // application's page rather than the application itself.
+        if (m_owner.installModeFor(app) == InstallButton::Mode::Installed) {
+            const InstalledApp* installed = m_owner.installedAppFor(app.package);
+            if (installed && !installed->desktopId.empty()) return tr("Open");
+        }
+        return m_owner.installLabelFor(app);
     }
 
     // Re-reads what every catalog row offers after the installed set changed.
@@ -535,7 +553,7 @@ public:
     // showing, after the installed set changed.
     void refreshInstallOffer()
     {
-        m_detail->setInstallOffer(m_owner.installModeFor(m_owner.m_currentApp), m_owner.installLabelFor(m_owner.m_currentApp));
+        m_detail->setInstallOffer(m_owner.installModeFor(m_owner.m_currentApp), detailInstallLabel(m_owner.m_currentApp));
         refreshLibraryActions();
         // setOffer clears the caption; put a running or finished install back.
         m_owner.restoreInstallStateToDetail();
@@ -545,6 +563,7 @@ public:
     void setInstallPhase(const std::string& text) { m_detail->setInstallPhase(text); }
     void setInstallProgress(double progress) { m_detail->setInstallProgress(progress); }
     void setInstallRunning(bool running) { m_detail->setInstallRunning(running); }
+    void setInstallControllable(bool controllable) { m_detail->setInstallControllable(controllable); }
     void setInstallPaused(bool paused) { m_detail->setInstallPaused(paused); }
 
     // Pushes the running install's progress to the rows that show its package,
@@ -868,6 +887,7 @@ void AppWindow::restoreInstallStateToDetail()
     if (!m_root || m_install.package != m_currentApp.package)
         return;
     if (m_install.running) {
+        m_root->setInstallControllable(m_install.controllable);
         m_root->setInstallProgress(m_install.progress);
         m_root->setInstallPhase(m_install.phase);
         m_root->setInstallRunning(true);
@@ -877,13 +897,14 @@ void AppWindow::restoreInstallStateToDetail()
         // so coming back to the page still says what happened.
         m_root->setInstallProgress(kProgressHidden);
         m_root->setInstallRunning(false);
-        m_root->setInstallEnabled(true);
+        m_root->setInstallEnabled(installModeFor(m_currentApp) == InstallButton::Mode::Installed ||
+                                  m_install.outcome != InstallOutcome::Complete);
         m_root->setInstallPhase(m_install.outcomeText);
     }
 }
 
 uint64_t AppWindow::beginInstall(const std::string& package, const std::string& name, double progress,
-                                 const std::string& phase)
+                                 const std::string& phase, bool controllable)
 {
     // A new install invalidates every callback of the previous one. Without
     // the token, a late onFinished (for instance after a cancel) would clear
@@ -894,9 +915,12 @@ uint64_t AppWindow::beginInstall(const std::string& package, const std::string& 
     m_install.progress = progress;
     m_install.phase = phase;
     m_install.running = true;
+    m_install.controllable = controllable;
     m_install.token = ++m_installToken;
-    if (m_root)
+    if (m_root) {
+        m_root->setInstallControllable(controllable);
         m_root->broadcastInstallProgress(package, progress);
+    }
     return m_install.token;
 }
 
@@ -942,7 +966,9 @@ void AppWindow::endInstall(InstallOutcome outcome, const std::string& caption)
         if (m_currentApp.package == package) {
             m_root->setInstallProgress(kProgressHidden);
             m_root->setInstallRunning(false);
-            m_root->setInstallEnabled(true);
+            // A successful operation is not clickable again until the
+            // installed-set refresh turns it into Open or an updated offer.
+            m_root->setInstallEnabled(outcome != InstallOutcome::Complete);
             m_root->setInstallPhase(caption);
         }
     }
@@ -973,7 +999,10 @@ void AppWindow::finishInstall(uint64_t token, bool ok, const std::string& error)
     if (update && m_root) m_root->setInstalledBusy({}, {});
     // A finished install changes both lists: the installed one gains an entry
     // and the update list may lose the application it upgraded.
-    if (ok || update) loadUpdates();
+    if (ok)
+        refreshAfterSystemChange();
+    else if (update)
+        loadUpdates();
 }
 
 void AppWindow::showToast(std::string message)
@@ -994,7 +1023,7 @@ void AppWindow::quit()
 
 void AppWindow::pauseInstall()
 {
-    if (!m_install.running || m_install.paused)
+    if (!m_install.running || m_install.paused || !m_install.controllable)
         return;
     m_install.paused = true;
     m_install.pausedPhase = m_install.phase;
@@ -1011,7 +1040,7 @@ void AppWindow::pauseInstall()
 
 void AppWindow::resumeInstall()
 {
-    if (!m_install.running || !m_install.paused)
+    if (!m_install.running || !m_install.paused || !m_install.controllable)
         return;
     m_install.paused = false;
     m_install.phase = m_install.pausedPhase.empty() ? tr("Installing…") : m_install.pausedPhase;
@@ -1028,7 +1057,7 @@ void AppWindow::resumeInstall()
 
 void AppWindow::cancelInstall()
 {
-    if (!m_install.running)
+    if (!m_install.running || !m_install.controllable)
         return;
     const std::string package = m_install.package;
     if (m_install.downloadId) {
@@ -1281,7 +1310,21 @@ void AppWindow::loadKeys(const std::vector<std::string>& keys, Page page, const 
         m_root->setBrowseApps(page, {});
         m_root->setStatus(page, page == Page::Discover ? tr("Loading featured applications…") : tr("Loading catalog…"));
     }
-    if (m_offline || keys.empty()) return;
+    // A test or preview injects the whole catalog under "all"; a section then
+    // shows its own categories from it instead of waiting for a store that is
+    // never asked.
+    if (m_offline) {
+        const auto all = m_catalogCache.find("all");
+        if (all != m_catalogCache.end()) {
+            for (const App& app : all->second)
+                if (std::find(keys.begin(), keys.end(), app.category) != keys.end()) m_apps.push_back(app);
+            m_visibleApps = m_apps;
+            if (m_root) m_root->setStatus(page, {});
+            if (m_root) m_root->setBrowseApps(page, m_visibleApps);
+        }
+        return;
+    }
+    if (keys.empty()) return;
 
     const uint64_t requestId = ++m_requestId;
     auto remaining = std::make_shared<size_t>(keys.size());
@@ -1480,6 +1523,26 @@ void AppWindow::openApp(App app)
     navigate(route);
 }
 
+void AppWindow::activateAppAction(App app)
+{
+    const InstallButton::Mode mode = installModeFor(app);
+    if (mode == InstallButton::Mode::Installed) {
+        if (const InstalledApp* installed = installedAppFor(app.package); installed && !installed->desktopId.empty()) {
+            launchInstalled(*installed);
+            return;
+        }
+        // An installed package without a launcher still has a useful page.
+        openApp(std::move(app));
+        return;
+    }
+    openApp(std::move(app));
+    if (mode == InstallButton::Mode::Update) {
+        if (const InstalledApp* installed = installedAppFor(m_currentApp.package)) updatePackage(*installed);
+        return;
+    }
+    installCurrentApp();
+}
+
 void AppWindow::openManagement()
 {
     Route route;
@@ -1548,7 +1611,10 @@ std::string AppWindow::installLabelFor(const App& app) const
 {
     switch (installModeFor(app)) {
     case InstallButton::Mode::Update: return tr("Update");
-    case InstallButton::Mode::Installed: return tr("Installed");
+    case InstallButton::Mode::Installed: {
+        const InstalledApp* installed = installedAppFor(app.package);
+        return installed && !installed->desktopId.empty() ? tr("Open") : tr("Installed");
+    }
     case InstallButton::Mode::Install: return tr("Install");
     }
     return tr("Install");
@@ -1803,7 +1869,10 @@ void AppWindow::performUninstall(const std::string& package, Source source)
         const bool ok = code == 0 && !crashed;
         if (m_root) m_root->setInstalledBusy({}, {});
         showToast(ok ? name + " " + tr("uninstalled.") : name + " " + tr("could not be removed."));
-        loadUpdates();
+        if (ok)
+            refreshAfterSystemChange();
+        else
+            loadUpdates();
     };
     const bool started =
         source == Source::Flatpak
@@ -1830,7 +1899,7 @@ void AppWindow::updatePackage(const InstalledApp& app)
 void AppWindow::performUpdate(const InstalledApp& app)
 {
     const std::string name = app.name.empty() ? app.package : app.name;
-    const uint64_t token = beginInstall(app.package, name, kProgressBusy, tr("Updating…"));
+    const uint64_t token = beginInstall(app.package, name, kProgressBusy, tr("Updating…"), app.source == Source::Flatpak);
     m_install.update = true;
     if (m_root) {
         m_root->setInstallPhase(tr("Updating…"));
@@ -1922,9 +1991,30 @@ void AppWindow::endBatch()
         m_root->setUpdatesBusy(false);
         m_root->setUpdatesStatus({});
     }
-    if (succeeded > 0)
+    if (succeeded > 0) {
         showToast(std::to_string(succeeded) + " " +
                   (succeeded == 1 ? tr("application updated.") : tr("applications updated.")));
+        refreshAfterSystemChange();
+    } else {
+        loadUpdates();
+    }
+}
+
+void AppWindow::refreshAfterSystemChange()
+{
+    if (m_offline) {
+        loadUpdates();
+        return;
+    }
+    // dpkg can report the package before the registry has seen its new
+    // .desktop file. Read immediately, then read once more after that scan so
+    // a newly installed application gains its Open action reliably.
+    auto& registry = Lingmo::base::ApplicationRegistry::instance(&m_application.loop());
+    m_registryRefresh = registry.changed.connect([this] {
+        m_registryRefresh.reset();
+        loadUpdates();
+    });
+    registry.scheduleScan();
     loadUpdates();
 }
 
@@ -2160,7 +2250,7 @@ void AppWindow::attachSources(App& app)
 
 void AppWindow::installApt(const std::string& package, const std::string& name)
 {
-    const uint64_t token = beginInstall(package, name, kProgressBusy, tr("Installing…"));
+    const uint64_t token = beginInstall(package, name, kProgressBusy, tr("Installing…"), false);
     if (m_root) {
         m_root->setInstallPhase(tr("Installing…"));
         m_root->setInstallProgress(kProgressBusy);
@@ -2222,6 +2312,15 @@ void AppWindow::refreshTransfers()
 
 void AppWindow::installCurrentApp()
 {
+    // Defense below the view as well: even a stale or programmatically
+    // triggered Installed action must open the application, never install it
+    // a second time.
+    if (installModeFor(m_currentApp) == InstallButton::Mode::Installed) {
+        openCurrentApp();
+        return;
+    }
+    if (m_install.package == m_currentApp.package && m_install.outcome == InstallOutcome::Complete)
+        return;  // the successful operation is awaiting the installed-set refresh
     if (operationBusy()) {
         showToast(tr("Another installation is in progress."));
         return;
@@ -2263,7 +2362,11 @@ void AppWindow::installCurrentApp()
                           // bar rather than disappearing.
                           m_install.progress = kProgressBusy;
                           m_install.phase = tr("Installing…");
+                          // The download can be paused and cancelled; the
+                          // pkexec package-install child tree cannot.
+                          m_install.controllable = false;
                           if (m_root) {
+                              m_root->setInstallControllable(false);
                               m_root->broadcastInstallProgress(package, kProgressBusy);
                               if (m_currentApp.package == package) {
                                   m_root->setInstallProgress(kProgressBusy);

@@ -25,6 +25,7 @@ public:
     explicit DiscoverPage(CatalogClient& client);
 
     std::function<void(const App&)> onOpen;
+    std::function<void(const App&)> onAction;
     std::function<std::string(const App&)> actionLabel;
     void setApps(std::vector<App> apps);
     void setStatus(std::string text);
@@ -49,6 +50,7 @@ public:
     explicit CategoriesPage(CatalogClient& client);
 
     std::function<void(const App&)> onOpen;
+    std::function<void(const App&)> onAction;
     std::function<void(const std::string&)> onCategory;
     std::function<std::string(const App&)> actionLabel;
     void setFeatured(std::vector<App> apps);
@@ -68,6 +70,7 @@ public:
     explicit BrowsePage(CatalogClient& client);
 
     std::function<void(const App&)> onOpen;
+    std::function<void(const App&)> onAction;
     std::function<std::string(const App&)> actionLabel;
     void setApps(std::vector<App> apps);
     void setStatus(std::string text);
@@ -75,10 +78,19 @@ public:
     void refreshActions();
 
 private:
+    class Pager;
+
+    // Shows one page of the applications; the count above it is always the
+    // number of all of them.
+    void applyPage();
+
     AppListBlock* m_list;
     Lingmo::ui::Label* m_count;
+    Pager* m_pager;
     StatusLine* m_status;
     std::vector<App> m_apps;
+    size_t m_page = 0;
+    size_t m_pageSize = 12;
 };
 
 // The applications the repositories carry a newer version of, with a single
@@ -123,6 +135,7 @@ public:
     ~ResultsPage() override;
 
     std::function<void(const App&)> onOpen;
+    std::function<void(const App&)> onAction;
     std::function<void()> onRetry;
     std::function<std::string(const App&)> actionLabel;
     void setQuery(std::string query);
@@ -142,10 +155,12 @@ private:
     CatalogClient& m_client;
     Lingmo::ui::ListView* m_list;
     Lingmo::ui::Label* m_summary;
+    Lingmo::ui::Label* m_empty;
     StatusLine* m_status;
     std::vector<App> m_apps;
     std::map<std::string, double> m_displays;
     std::string m_query;
+    bool m_compact = false;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 };
 
@@ -166,8 +181,8 @@ public:
     std::function<void()> onOpen;
     std::function<void()> onUninstall;
     void setApp(const App& app, const std::string& server);
-    // The open and uninstall actions under the header, shown for an installed
-    // application; Open only when it has a desktop entry to start.
+    // The primary button becomes Open for an installed, launchable application;
+    // the separate block below the header only offers Uninstall.
     void setLibraryActions(bool installed, bool launchable);
     // The install button's resting offer: a fresh install, an upgrade, or
     // already installed. The label is the button's text.
@@ -181,6 +196,7 @@ public:
     // While an install runs the single button becomes its control: pause or
     // resume in the main area, cancel in the strip at its right.
     void setInstallRunning(bool running);
+    void setInstallControllable(bool controllable);
     void setInstallPaused(bool paused);
     void scrollToTop();
 
@@ -226,11 +242,13 @@ private:
     Lingmo::ui::Label* m_count;
     Lingmo::ui::SearchField* m_search;
     StatusLine* m_status;
+    Lingmo::ui::Label* m_empty;
     Lingmo::ui::ListView* m_list;
     std::vector<InstalledApp> m_allApps;
     std::vector<InstalledApp> m_apps;
     std::string m_busyPackage;
     std::string m_busyPhase;
+    bool m_compact = false;
 };
 
 } // namespace AppStore

@@ -9,9 +9,11 @@
 #include "ui/color_id.h"
 #include "ui/color_mixer.h"
 #include "ui/color_provider.h"
+#include "ui/dialog_window.h"
 #include "ui/glass_surface.h"
 #include "ui/icon.h"
 #include "ui/image_view.h"
+#include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/painter.h"
 #include "ui/path.h"
@@ -172,7 +174,10 @@ AppListCell::AppListCell(CatalogClient& client)
     m_summary->setElide(Label::Elide::Right);
     m_action->setName("applicationAction");
     m_action->onClicked = [this] {
-        if (onActivated) onActivated();
+        if (onAction)
+            onAction();
+        else if (onActivated)
+            onActivated();
     };
     m_progress->setName("applicationListProgress");
     m_progress->setVisible(false);
@@ -322,22 +327,34 @@ CategoryGrid::CategoryGrid()
 
 SizeF CategoryGrid::sizeHint() const { return {0, heightForWidth(geometry().width)}; }
 
+namespace {
+
+int categoryColumns(double width)
+{
+    if (width < 400) return 1;
+    if (width < 640) return 2;
+    return 3;
+}
+
+} // namespace
+
 double CategoryGrid::heightForWidth(double width) const
 {
-    (void)width;
-    const size_t rows = (m_cells.size() + size_t(m_columns) - 1) / size_t(m_columns);
+    const int columns = categoryColumns(width);
+    const size_t rows = (m_cells.size() + size_t(columns) - 1) / size_t(columns);
     return rows * 44 + std::max(0.0, (rows - 1) * 2.0);
 }
 
 void CategoryGrid::layout()
 {
     const RectF r = localRect();
+    const int columns = categoryColumns(r.width);
     const double gap = 28;
-    const double columnWidth = std::max(0.0, (r.width - gap * (m_columns - 1)) / m_columns);
-    const size_t rows = (m_cells.size() + size_t(m_columns) - 1) / size_t(m_columns);
+    const double columnWidth = std::max(0.0, (r.width - gap * (columns - 1)) / columns);
+    const size_t rows = (m_cells.size() + size_t(columns) - 1) / size_t(columns);
     for (size_t i = 0; i < m_cells.size(); ++i) {
-        const size_t row = i / size_t(m_columns);
-        const size_t column = i % size_t(m_columns);
+        const size_t row = i / size_t(columns);
+        const size_t column = i % size_t(columns);
         m_cells[i]->setSeparatorVisible(row + 1 < rows);
         m_cells[i]->setGeometry({column * (columnWidth + gap), double(row) * 46.0, columnWidth, 44});
     }
@@ -382,14 +399,29 @@ void StatsStrip::setApp(const App& app)
     requestPaint();
 }
 
+SizeF StatsStrip::sizeHint() const { return {0, heightForWidth(geometry().width)}; }
+
+double StatsStrip::heightForWidth(double width) const
+{
+    // Six narrow facts become illegible on a small window; two rows of three
+    // retain the labels and their values without squeezing them.
+    return width < 640 ? 116 : 72;
+}
+
 void StatsStrip::layout()
 {
     const RectF r = localRect();
-    const double columnWidth = r.width / double(m_titles.size());
+    const bool compact = r.width < 640;
+    const int columns = compact ? 3 : 6;
+    const double rowHeight = compact ? 58 : 72;
+    const double columnWidth = r.width / columns;
     for (size_t i = 0; i < m_titles.size(); ++i) {
-        const double left = columnWidth * double(i);
-        m_titles[i]->setGeometry({left + 6, 14, std::max(0.0, columnWidth - 12), 16});
-        m_values[i]->setGeometry({left + 6, 32, std::max(0.0, columnWidth - 12), 20});
+        const int row = compact ? int(i) / 3 : 0;
+        const int column = int(i) % columns;
+        const double left = columnWidth * column;
+        const double top = row * rowHeight;
+        m_titles[i]->setGeometry({left + 6, top + (compact ? 8 : 14), std::max(0.0, columnWidth - 12), 16});
+        m_values[i]->setGeometry({left + 6, top + (compact ? 26 : 32), std::max(0.0, columnWidth - 12), 20});
     }
 }
 
@@ -397,11 +429,19 @@ void StatsStrip::paint(Painter& painter)
 {
     const Theme& theme = Theme::current();
     const RectF r = localRect();
+    const bool compact = r.width < 640;
+    const int columns = compact ? 3 : 6;
+    const double rowHeight = compact ? 58 : 72;
     painter.drawHorizontalLine(0, 0, r.width, theme.text.withAlpha(0.1), painter.borderWidth(1));
     painter.drawHorizontalLine(0, r.height - 1, r.width, theme.text.withAlpha(0.1), painter.borderWidth(1));
-    const double step = r.width / double(m_titles.size());
-    for (size_t i = 1; i < m_titles.size(); ++i)
-        painter.drawVerticalLine(step * double(i), 14, r.height - 28, theme.text.withAlpha(0.1), painter.borderWidth(1));
+    if (compact) painter.drawHorizontalLine(0, rowHeight, r.width, theme.text.withAlpha(0.08), painter.borderWidth(1));
+    const double step = r.width / columns;
+    const int rows = compact ? 2 : 1;
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 1; column < columns; ++column)
+            painter.drawVerticalLine(step * column, row * rowHeight + (compact ? 8 : 14), compact ? 42 : 44,
+                                     theme.text.withAlpha(0.1), painter.borderWidth(1));
+    }
 }
 
 // SectionHeader
@@ -430,8 +470,9 @@ void SectionHeader::setNote(std::string note)
 void SectionHeader::layout()
 {
     const RectF r = localRect();
-    const double noteWidth = std::min(280.0, r.width * 0.45);
-    m_title->setGeometry({0, std::round((r.height - 24) / 2), std::max(0.0, r.width - noteWidth - 12), 24});
+    // An empty note must not reserve almost half the heading's width.
+    const double noteWidth = m_note->text().empty() ? 0 : std::min(280.0, r.width * 0.45);
+    m_title->setGeometry({0, std::round((r.height - 24) / 2), std::max(0.0, r.width - noteWidth - (noteWidth > 0 ? 12 : 0)), 24});
     m_note->setGeometry({std::max(0.0, r.width - noteWidth), std::round((r.height - 18) / 2) + 2, noteWidth, 18});
 }
 
@@ -718,6 +759,9 @@ void AppListBlock::setApps(std::vector<App> apps)
         cell->onActivated = [this, index = i] {
             if (onActivated && index < m_apps.size()) onActivated(m_apps[index]);
         };
+        cell->onAction = [this, index = i] {
+            if (onAction && index < m_apps.size()) onAction(m_apps[index]);
+        };
     }
     requestLayout();
     if (window()) window()->requestLayout();
@@ -756,27 +800,35 @@ void AppListBlock::setInstallProgress(const std::string& package, double progres
 
 SizeF AppListBlock::sizeHint() const { return {0, heightForWidth(geometry().width)}; }
 
+int AppListBlock::columnsForWidth(double width) const
+{
+    // Below this width a second column leaves too little room for the name,
+    // summary and action. One readable row is better than two elided ones.
+    return m_columns > 1 && width < 640 ? 1 : m_columns;
+}
+
 double AppListBlock::heightForWidth(double width) const
 {
-    (void)width;
+    const int columns = columnsForWidth(width);
     const size_t shown = std::min(m_apps.size(), m_limit);
-    const size_t rows = (shown + size_t(m_columns) - 1) / size_t(m_columns);
+    const size_t rows = (shown + size_t(columns) - 1) / size_t(columns);
     return double(rows) * 88.0;
 }
 
 void AppListBlock::layout()
 {
     const RectF r = localRect();
+    const int columns = columnsForWidth(r.width);
     const double gap = 28;
-    const double cellWidth = std::max(0.0, (r.width - gap * (m_columns - 1)) / m_columns);
+    const double cellWidth = std::max(0.0, (r.width - gap * (columns - 1)) / columns);
     for (size_t i = 0; i < m_cells.size(); ++i) {
         if (i >= m_apps.size()) {
             m_cells[i]->setVisible(false);
             continue;
         }
         m_cells[i]->setVisible(true);
-        const size_t row = i / size_t(m_columns);
-        const size_t column = i % size_t(m_columns);
+        const size_t row = i / size_t(columns);
+        const size_t column = i % size_t(columns);
         m_cells[i]->setGeometry({column * (cellWidth + gap), double(row) * 88.0, cellWidth, 84});
         m_cells[i]->bind(m_apps[i], m_server);
         if (actionLabel) m_cells[i]->setActionText(actionLabel(m_apps[i]));
@@ -815,6 +867,129 @@ private:
     SizeF m_design;
 };
 
+namespace {
+
+// A preview that opens the lightbox, with a wash on hover so it reads as
+// something to click rather than part of the page.
+class ScreenshotImage final : public ImageView
+{
+public:
+    explicit ScreenshotImage(std::string path)
+        : ImageView(std::move(path))
+    {
+    }
+
+    std::function<void()> onClicked;
+
+    bool acceptsPointer() const override { return true; }
+    CursorShape cursorShape() const override { return CursorShape::Pointer; }
+
+protected:
+    void paint(Painter& painter) override
+    {
+        ImageView::paint(painter);
+        if (!m_hovered) return;
+        const Theme& theme = Theme::current();
+        painter.fillRoundedRect(localRect(), 10,
+                                theme.darkMode ? Color{255, 255, 255, 18} : Color{0, 0, 0, 12},
+                                Corners::Circular);
+    }
+
+    void pointerEnter() override
+    {
+        m_hovered = true;
+        requestPaint();
+    }
+
+    void pointerLeave() override
+    {
+        m_hovered = false;
+        requestPaint();
+    }
+
+    void pointerRelease(const PointerEvent&) override
+    {
+        if (onClicked) onClicked();
+    }
+
+private:
+    bool m_hovered = false;
+};
+
+} // namespace
+
+// The enlarged picture: the whole dialog's content, dismissed by a click, the
+// arrow keys moving between the application's screenshots.
+class ScreenshotStrip::ScreenshotViewer final : public View
+{
+public:
+    ScreenshotViewer()
+        : m_image(addChild<ImageView>())
+        , m_caption(addChild<Label>())
+    {
+        setName("screenshotViewer");
+        m_image->setName("screenshotViewerImage");
+        m_image->setFillMode(ImageView::FillMode::PreserveAspectFit);
+        m_image->setCornerRadius(8);
+        m_caption->setName("screenshotViewerCaption");
+        m_caption->setFontSize(12);
+        m_caption->setColor(ColorRecipe(ColorId::DisabledText));
+        m_caption->setTextAlignment(Label::TextAlignment::Center);
+        setCursorShape(CursorShape::Pointer);
+    }
+
+    std::function<void(int)> onNavigate;
+    std::function<void()> onDismiss;
+
+    void show(std::string path, size_t index, size_t total)
+    {
+        const bool ready = std::filesystem::exists(path);
+        m_image->setSource(std::move(path));
+        std::string caption = ready ? tr("Screenshot") + " " + std::to_string(index + 1) + " / " +
+                                          std::to_string(total)
+                                    : tr("Loading screenshot…");
+        if (ready && total > 1) caption += "  ·  " + std::string(tr("Click or press Esc to close"));
+        m_caption->setText(std::move(caption));
+        requestLayout();
+        requestPaint();
+    }
+
+    SizeF sizeHint() const override { return {0, 560}; }
+    bool acceptsPointer() const override { return true; }
+    bool acceptsFocus() const override { return true; }
+    CursorShape cursorShape() const override { return CursorShape::Pointer; }
+
+protected:
+    void layout() override
+    {
+        const RectF r = localRect();
+        m_image->setGeometry({0, 0, r.width, std::max(0.0, r.height - 30)});
+        m_caption->setGeometry({0, r.height - 24, r.width, 18});
+    }
+
+    void pointerRelease(const PointerEvent&) override
+    {
+        if (onDismiss) onDismiss();
+    }
+
+    bool keyPress(const KeyEvent& event) override
+    {
+        if (event.key == key::Left && onNavigate) {
+            onNavigate(-1);
+            return true;
+        }
+        if (event.key == key::Right && onNavigate) {
+            onNavigate(1);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    ImageView* m_image;
+    Label* m_caption;
+};
+
 ScreenshotStrip::ScreenshotStrip(CatalogClient& client)
     : m_client(client)
     , m_scroll(addChild<ScrollView>())
@@ -838,30 +1013,39 @@ void ScreenshotStrip::setApp(const App& app, const std::string& server)
 {
     while (!m_row->children().empty()) m_row->takeChild(m_row->children().back().get());
     m_images.clear();
+    m_paths.clear();
     m_count = 0;
+    m_appName = app.name.empty() ? app.package : app.name;
     const double height = 180;
     // Store previews are usually wide desktop shots; the card keeps their shape.
     const double imageWidth = std::round(height * 1.55);
     for (size_t i = 0; i < app.screenshots.size(); ++i) {
-        auto* image = m_row->addChild<ImageView>();
-        image->setName("applicationScreenshot");
-        image->setFillMode(ImageView::FillMode::PreserveAspectCrop);
-        image->setCornerRadius(10);
-        image->setGeometry({0, 0, imageWidth, height});
-        m_images.push_back(image);
         const std::string url = app.screenshots[i].starts_with("http") ? app.screenshots[i]
                                                                      : appScreenshotUrl(server, app, i);
         const auto path = safeCachePath(m_client.cacheDirectory() / "screenshots",
                                         app.package + "_" + std::to_string(i + 1), ".png");
-        if (std::filesystem::exists(path)) {
-            image->setSource(path.string());
-        } else {
+        auto* image = m_row->addChild<ScreenshotImage>(std::filesystem::exists(path) ? path.string() : std::string{});
+        image->setName("applicationScreenshot");
+        image->setFillMode(ImageView::FillMode::PreserveAspectCrop);
+        image->setCornerRadius(10);
+        image->setGeometry({0, 0, imageWidth, height});
+        image->onClicked = [this, i] { openViewer(i); };
+        m_images.push_back(image);
+        m_paths.push_back(path.string());
+        if (!std::filesystem::exists(path)) {
             const auto weak = std::weak_ptr<int>(m_alive);
-            m_client.download(url, path, [this, weak, image, package = app.package, path](bool ok, std::string, std::string) {
-                if (!ok || weak.expired()) return;
-                const auto found = std::find(m_images.begin(), m_images.end(), image);
-                if (found != m_images.end()) image->setSource(path.string());
-            });
+            m_client.download(url, path,
+                              [this, weak, image, path](bool ok, std::string, std::string) {
+                                  if (!ok || weak.expired()) return;
+                                  const auto found = std::find(m_images.begin(), m_images.end(), image);
+                                  if (found == m_images.end()) return;
+                                  image->setSource(path.string());
+                                  // The lightbox may already be open on a picture
+                                  // that was still downloading: fill it in.
+                                  if (m_viewer && m_viewerIndex < m_paths.size() &&
+                                      m_paths[m_viewerIndex] == path.string())
+                                      showViewer(m_viewerIndex);
+                              });
         }
     }
     m_count = m_images.size();
@@ -869,6 +1053,39 @@ void ScreenshotStrip::setApp(const App& app, const std::string& server)
     m_scroll->setScrollPosition({0, 0});
     requestLayout();
     if (window()) window()->requestLayout();
+}
+
+void ScreenshotStrip::openViewer(size_t index)
+{
+    if (index >= m_paths.size() || !window()) return;
+    if (!m_viewer) {
+        const double width = std::clamp(window()->size().width * 0.82, 560.0, 1100.0);
+        m_viewer = std::make_unique<DialogWindow>(window(), m_appName, width);
+        m_viewerContent = m_viewer->setContent<ScreenshotViewer>();
+        m_viewerContent->onDismiss = [this] {
+            if (m_viewer) m_viewer->close();
+        };
+        m_viewerContent->onNavigate = [this](int delta) {
+            if (m_paths.empty()) return;
+            const int count = int(m_paths.size());
+            int next = (int(m_viewerIndex) + delta) % count;
+            if (next < 0) next += count;
+            showViewer(size_t(next));
+        };
+    }
+    showViewer(index);
+    m_viewer->show();
+    if (m_viewerContent) m_viewerContent->setFocus();
+}
+
+void ScreenshotStrip::showViewer(size_t index)
+{
+    if (!m_viewerContent || index >= m_paths.size()) return;
+    m_viewerIndex = index;
+    m_viewerContent->show(m_paths[index], index, m_paths.size());
+    if (m_viewer)
+        m_viewer->setTitle(m_appName + "  ·  " + std::to_string(index + 1) + " / " +
+                           std::to_string(m_paths.size()));
 }
 
 void ScreenshotStrip::layout()
@@ -965,6 +1182,8 @@ void ScrollPage::Body::layout()
 }
 
 void ScrollPage::layout() { m_scroll->setGeometry(localRect()); }
+
+void ScrollPage::scrollToTop() { m_scroll->setScrollPosition({0, 0}); }
 
 // SourceBadges
 
@@ -1264,6 +1483,14 @@ void InstallButton::setMode(Mode mode)
     requestPaint();
 }
 
+void InstallButton::setOpenAction(bool open)
+{
+    if (m_openAction == open) return;
+    m_openAction = open;
+    requestLayout();
+    requestPaint();
+}
+
 void InstallButton::setEnabled(bool enabled)
 {
     // The running install is controlled through this button, so it must stay
@@ -1282,8 +1509,24 @@ void InstallButton::setRunning(bool running)
     m_paused = false;
     m_pressed = false;
     m_pressedCancel = false;
-    m_label->setText(running ? tr("Pause") : m_restingLabel);
-    if (running) m_enabled = true;
+    m_label->setText(running ? (m_controllable ? tr("Pause") : m_mode == Mode::Update ? tr("Updating…") : tr("Installing…"))
+                             : m_restingLabel);
+    if (running) m_enabled = m_controllable;
+    requestLayout();
+    requestPaint();
+}
+
+void InstallButton::setControllable(bool controllable)
+{
+    if (m_controllable == controllable) return;
+    m_controllable = controllable;
+    if (m_running) {
+        m_paused = false;
+        m_pressed = false;
+        m_pressedCancel = false;
+        m_label->setText(controllable ? tr("Pause") : m_mode == Mode::Update ? tr("Updating…") : tr("Installing…"));
+        m_enabled = controllable;
+    }
     requestLayout();
     requestPaint();
 }
@@ -1301,24 +1544,27 @@ SizeF InstallButton::sizeHint() const
 {
     const Theme& theme = Theme::current();
     const SizeF text = m_label->sizeHint();
-    const double strip = m_running ? kInstallCancelWidth : 0;
+    const double strip = m_running && m_controllable ? kInstallCancelWidth : 0;
     return {std::max(kInstallMinimumWidth, text.width + 2 * theme.largeSpacing + strip), kInstallHeight};
 }
 
 void InstallButton::layout()
 {
     const Theme& theme = Theme::current();
-    const bool installed = !m_running && m_mode == Mode::Installed;
-    // The installed button carries a check before the label; the rest fill
-    // the button with the label. A running button reserves the cancel strip.
+    const bool installed = !m_running && m_mode == Mode::Installed && !m_openAction;
+    // The non-launchable installed button carries a check before the label;
+    // Open and the other actions fill the button without a check. A running
+    // button reserves the cancel strip only when the process supports it.
     const double check = installed ? 16 : 0;
-    const double strip = m_running ? kInstallCancelWidth : 0;
+    const double strip = m_running && m_controllable ? kInstallCancelWidth : 0;
     m_label->setGeometry(localRect().adjusted(theme.largeSpacing + check, 0,
                                               -theme.largeSpacing - strip, 0));
-    // The accent for the action's label and, installed, its check; the
-    // disabled button dims to the theme's disabled text.
-    m_label->setColor(m_enabled ? ColorRecipe(color(ColorId::Highlight))
-                                : ColorRecipe(Theme::current().disabledText));
+    const bool primary = !m_running && (m_mode != Mode::Installed || m_openAction);
+    // A primary action reads white on its filled accent surface. The quiet
+    // installed state and the running control keep the accent-coloured label.
+    m_label->setColor(primary ? ColorRecipe(m_enabled ? Color{255, 255, 255} : Color{255, 255, 255, 150})
+                              : m_enabled ? ColorRecipe(color(ColorId::Highlight))
+                                          : ColorRecipe(Theme::current().disabledText));
 }
 
 void InstallButton::paint(Painter& painter)
@@ -1328,10 +1574,9 @@ void InstallButton::paint(Painter& painter)
     const double radius = theme.mediumRadius;
     const Color accent = color(ColorId::Highlight);
 
-    if (!m_running && m_mode == Mode::Installed) {
-        // Already installed: a quiet outline with the accent for the check and
-        // the label, not a lifted action. A running install always keeps the
-        // glass surface, whatever the resting offer was.
+    if (!m_running && m_mode == Mode::Installed && !m_openAction) {
+        // Installed without a launcher: a quiet outline with a check, not a
+        // lifted action. A running install always keeps the glass surface.
         painter.strokeRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), radius, accent.withAlpha(0.55), 1,
                                   themeCorners());
         // The check mark before the label, drawn as two strokes.
@@ -1346,14 +1591,25 @@ void InstallButton::paint(Painter& painter)
         return;
     }
 
-    // The lifted glass action, with the accent as its edge so the primary
-    // action reads against the neutral controls around it.
+    if (!m_running) {
+        // Install, Update and Open share the primary accent surface; only the
+        // secondary Uninstall action and the non-launchable status stay quiet.
+        painter.fillRoundedRect(bounds, radius, accent.withAlpha(m_enabled ? 1.0 : 0.38), themeCorners());
+        if (m_enabled && m_hovered)
+            painter.fillRoundedRect(bounds, radius, Color{255, 255, 255, 18}, themeCorners());
+        if (m_enabled && m_pressed)
+            painter.fillRoundedRect(bounds, radius, Color{0, 0, 0, 24}, themeCorners());
+        return;
+    }
+
+    // The running install keeps the glass surface and its integrated cancel
+    // strip, rather than looking like a fresh primary action.
     paintGlassSurface(painter, bounds, radius, themeCorners(),
                       {.enabled = m_enabled, .pressed = m_pressed, .hover = m_hovered ? 1.0 : 0.0,
                        .accent = accent},
                       color(ColorId::ButtonBackground));
 
-    if (m_running) {
+    if (m_running && m_controllable) {
         // One surface, two hit areas: a hairline divider and a cross in the
         // right-hand strip. Nothing here is a standalone button.
         const double edge = std::round(bounds.width - kInstallCancelWidth) + 0.5;
