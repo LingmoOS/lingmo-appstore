@@ -1,3 +1,11 @@
+lingmo-appstore (1.6.6+lingmo1) unstable; urgency=medium
+
+  * Built against SDK 5.5.1. The installed 1.0.16 binary was linked against
+    an older BoxLayout vtable; with the current library its size differs and
+    the store aborted with a heap assertion at start.
+
+ -- Lingmo OS Team <team@lingmo.org>  Tue, 09 Dec 2026 02:00:00 +0800
+
 lingmo-appstore (1.6.5+lingmo1) unstable; urgency=medium
 
   * A new Updates page lists the applications the repositories carry a newer
