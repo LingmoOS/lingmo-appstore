@@ -1,3 +1,9 @@
+lingmo-appstore (1.7.1+lingmo1) unstable; urgency=medium
+
+  * Bump version for the coordinated workspace release.
+
+ -- Lingmo OS Team <team@lingmo.org>  Wed, 16 Dec 2026 04:49:45 +0800
+
 lingmo-appstore (1.7.0+lingmo1) unstable; urgency=medium
 
   * Workspace version rotation: lingmo-installer-config is at PATCH 18, so
