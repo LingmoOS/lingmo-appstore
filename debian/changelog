@@ -1,3 +1,14 @@
+lingmo-appstore (1.8.0+lingmo1) unstable; urgency=medium
+
+  * Group the sidebar destinations under Browse, Categories and Manage
+    headings, and collapse it to an icon strip when the window narrows.
+  * Enrich the download bubble with byte counts and transfer rate, and let
+    curl negotiate HTTP/2 and TLS 1.3 for faster downloads.
+  * Polish the result cards' spacing and type hierarchy, and surface license
+    and language metadata on the detail page.
+
+ -- Lingmo OS Team <team@lingmo.org>  Fri, 26 Dec 2026 04:00:00 +0800
+
 lingmo-appstore (1.7.1+lingmo1) unstable; urgency=medium
 
   * Bump version for the coordinated workspace release.

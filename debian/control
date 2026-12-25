@@ -7,7 +7,7 @@ Priority: optional
 Maintainer: Lingmo OS Team <team@lingmo.org>
 Build-Depends: cmake,
                debhelper-compat (= 13),
-               lingmo-sdk-dev,
+               lingmo-sdk-dev (>= 5.5.8+lingmo5u1),
                pkg-config,
                zlib1g-dev
 Standards-Version: 4.7.2
@@ -16,7 +16,7 @@ Homepage: https://github.com/LingmoOS/lingmo-appstore
 Package: lingmo-appstore
 Architecture: any
 Depends: curl,
-         lingmo-sdk-dev,
+         lingmo-sdk-dev (>= 5.5.8+lingmo5u1),
          pkexec,
          spark-store,
          ${misc:Depends},
