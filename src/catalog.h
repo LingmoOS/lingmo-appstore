@@ -42,6 +42,10 @@ struct App
     std::string updated;
     std::string tags;
     std::string details;
+    // The license and the supported languages, where a source publishes them.
+    // Spark's app.json does not carry either; Flatpak and Debian AppStream do.
+    std::string license;
+    std::string languages;
     std::vector<std::string> screenshots;
 };
 

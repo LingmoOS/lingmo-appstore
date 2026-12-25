@@ -58,7 +58,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lingmo-appstore.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 if(BUILD_TESTING)
-    add_executable(appstore-catalog-tests tests/catalog_test.cpp src/catalog.cpp)
+    add_executable(appstore-catalog-tests tests/catalog_test.cpp src/catalog.cpp src/catalogclient.cpp)
     target_include_directories(appstore-catalog-tests PRIVATE src)
     target_link_libraries(appstore-catalog-tests PRIVATE Lingmo::SDKBase)
     add_test(NAME appstore-catalog COMMAND appstore-catalog-tests)

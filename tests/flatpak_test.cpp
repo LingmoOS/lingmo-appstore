@@ -21,6 +21,7 @@ const char* kAppStream = R"(<?xml version="1.0" encoding="UTF-8"?>
     <summary xml:lang="de">Schreiben</summary>
     <summary>Write things</summary>
     <developer_name>Example Team</developer_name>
+    <project_license>GPL-3.0-or-later</project_license>
     <description>
       <p>A small editor.</p>
       <ul><li>Fast</li><li>Light</li></ul>
@@ -78,6 +79,7 @@ void testCatalog()
     assert(editor.screenshots[0] == "https://example.invalid/one.png");
     assert(editor.details.find("A small editor.") != std::string::npos);
     assert(editor.details.find("Fast") != std::string::npos);
+    assert(editor.license == "GPL-3.0-or-later");
 
     assert(apps[1].package == "org.example.Puzzle");
     assert(apps[1].category == "games");

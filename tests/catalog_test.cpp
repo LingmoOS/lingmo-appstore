@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "catalog.h"
+#include "catalogclient.h"
 
 #include <cassert>
+#include <cmath>
 
 using Lingmo::base::json::Value;
 
@@ -32,13 +34,15 @@ int main()
     assert(AppStore::appInfoUrl("https://mirror/", routedApps[0]).ends_with("/games/org.example.game/app.json"));
     assert(AppStore::appScreenshotUrl("https://mirror/", routedApps[0], 0).ends_with("/games/org.example.game/screen_1.png"));
     AppStore::App detail = AppStore::parseAppInfo(
-        *Value::parse(R"({"Name":"Example","Version":"2.0","Filename":"example.deb","More":"Notes","Author":"Author","Website":"https://example.org","Tags":"community;tools","img_urls":"[\"https://example.org/one.png\",\"https://example.org/two.png\"]"})"), apps[0]);
+        *Value::parse(R"({"Name":"Example","Version":"2.0","Filename":"example.deb","More":"Notes","Author":"Author","Website":"https://example.org","Tags":"community;tools","License":"GPL-3.0","Languages":"en;zh","img_urls":"[\"https://example.org/one.png\",\"https://example.org/two.png\"]"})"), apps[0]);
     assert(detail.version == "2.0");
     assert(detail.filename == "example.deb");
     assert(detail.details == "Notes");
     assert(detail.author == "Author");
     assert(detail.website == "https://example.org");
     assert(detail.tags == "community;tools");
+    assert(detail.license == "GPL-3.0");
+    assert(detail.languages == "en;zh");
     assert(detail.screenshots.size() == 2);
 
     // Debian version order: epoch, upstream digits and revision.
@@ -46,4 +50,23 @@ int main()
     assert(AppStore::compareVersions("1.9", "1.10") < 0);
     assert(AppStore::compareVersions("2.0", "2.0") == 0);
     assert(AppStore::compareVersions("1:1.0", "2.0") > 0);
+
+    // The download progress frames curl prints on stderr: the fraction, the
+    // byte counts (with and without a total) and the transfer rate.
+    using ProgressInfo = AppStore::CatalogClient::ProgressInfo;
+    const auto frame = AppStore::CatalogClient::parseProgressFrame("  45.6%  123K  45.6K/s  00:05");
+    assert(frame.has_value());
+    assert(std::abs(frame->fraction - 0.456) < 0.001);
+    assert(frame->downloaded == 123 * 1024);
+    assert(std::abs(frame->bytesPerSecond - 45.6 * 1024) < 1.0);
+    const auto paired = AppStore::CatalogClient::parseProgressFrame("45.6% 123K/270K 45.6K/s 00:05");
+    assert(paired.has_value());
+    assert(paired->total == 270 * 1024);
+    assert(paired->downloaded == 123 * 1024);
+    const auto megabytes = AppStore::CatalogClient::parseProgressFrame(" 100.0%  12.3M  1.2M/s  00:00");
+    assert(megabytes.has_value());
+    assert(megabytes->fraction == 1.0);
+    assert(megabytes->total == 0);  // no slash: the total is unknown
+    // A line without a percentage is not a progress frame.
+    assert(!AppStore::CatalogClient::parseProgressFrame("curl: (22) some error").has_value());
 }

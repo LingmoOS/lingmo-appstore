@@ -63,6 +63,10 @@ public:
     void uninstallPackage(std::string package, Source source);
     void updatePackage(const InstalledApp& app);
     void updateAll();
+    // Refreshes the apt and Flatpak indexes (the latter without root) and then
+    // re-checks for updates, so the list is not bound to the indexes already
+    // on disk.
+    void getUpdates();
     void launchInstalled(const InstalledApp& app);
     // Fills the browse pages from catalog entries that are already parsed,
     // without a store connection. The interface tests use it so their content
@@ -214,6 +218,9 @@ private:
     std::unique_ptr<Lingmo::base::Process> m_flatpakQuery;
     std::unique_ptr<Lingmo::base::Process> m_updatesQuery;
     std::unique_ptr<Lingmo::base::Process> m_flatpakSizeQuery;
+    // The `apt-get update` run of "Get updates", then the flatpak metadata
+    // refresh reuses m_updatesQuery; both finish before the list reloads.
+    std::unique_ptr<Lingmo::base::Process> m_refreshProcess;
 
     // One place holds everything about the install in flight: its identity,
     // its progress, the pause/cancel flags, the download handle, and a token
@@ -258,11 +265,18 @@ private:
     {
         std::string package;
         std::string name;
-        double progress = 0;  // 0..1, unknown while a request is pending
-        bool busy = true;     // still waiting, no progress yet
+        double progress = 0;          // 0..1, unknown while a request is pending
+        bool busy = true;             // still waiting, no progress yet
+        std::uint64_t downloaded = 0; // bytes so far
+        std::uint64_t total = 0;      // bytes total, 0 when unknown
+        double bytesPerSecond = 0;    // transfer rate, 0 when unknown
     };
     std::vector<Transfer> m_transfers;
     void upsertTransfer(const std::string& package, const std::string& name, double progress, bool busy);
+    // Updates the byte counts and rate of an in-flight transfer, from the
+    // download's structured progress.
+    void upsertTransferBytes(const std::string& package, std::uint64_t downloaded, std::uint64_t total,
+                             double bytesPerSecond);
     void removeTransfer(const std::string& package);
     void refreshTransfers();
 

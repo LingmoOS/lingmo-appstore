@@ -1,0 +1,613 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: lingmo-appstore\n"
+"Report-Msgid-Bugs-To: https://github.com/LingmoOS\n"
+"POT-Creation-Date: 2026-12-26 02:59+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/appwindow.cpp
+msgid "Discover"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Browse"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Categories"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Create"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Work"
+msgstr ""
+
+#: src/appwindow.cpp src/catalog.cpp
+msgid "Games"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Develop"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Updates"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Manage"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Installed"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Search results"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid " results"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Application menu"
+msgstr ""
+
+#: src/appwindow.cpp src/systemtray.cpp lingmo-appstore.desktop
+msgid "App Store"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Search"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Waiting…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Back"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Forward"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Refresh applications"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Downloads and installations"
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Open"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "No downloads or installations in progress."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Downloading…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Update complete."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Installation complete."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Update failed."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Installation failed."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Application"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "updated successfully."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "installed successfully."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "could not be updated."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "could not be installed."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Paused."
+msgstr ""
+
+#: src/appwindow.cpp src/storeviews.cpp
+msgid "Installing…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Cancelled."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "View"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Refresh"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Installed Applications"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Check for Updates"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Help"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "About App Store"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Browse and install applications from the official repository, the Debian archive and Flathub."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Applications"
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "No matching applications."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Loading featured applications…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Loading catalog…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not load the catalog. Check your connection and retry."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Catalog request failed: "
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "No applications are currently available."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Searching the catalog…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Search failed; showing local results."
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Update"
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Install"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Loading application information…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not load application details."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Reading installed applications…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not read installed applications."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Size unavailable"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Another installation is in progress."
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Uninstall"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "will be removed from this system."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Cancel"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Removing…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "uninstalled."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "could not be removed."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not start the Flatpak uninstaller."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not start the package uninstaller."
+msgstr ""
+
+#: src/appwindow.cpp src/storeviews.cpp
+msgid "Updating…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not start the updater."
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Everything is up to date."
+msgstr ""
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Update all"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Updating"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "application updated."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "applications updated."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Another operation is in progress."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Refreshing the indexes…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not refresh the indexes."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Checking for updates…"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "New version"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not check for updates."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not start"
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "Could not start the installer."
+msgstr ""
+
+#: src/appwindow.cpp
+msgid "This application has no downloadable package."
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Featured"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Internet"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Communication"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Music"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Video"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Graphics"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Office"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Reading"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Development"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Utilities"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Themes"
+msgstr ""
+
+#: src/catalog.cpp
+msgid "Other"
+msgstr ""
+
+#: src/catalog.cpp src/storeviews.cpp
+msgid "Official"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Version "
+msgstr ""
+
+#: src/storepages.cpp
+msgid "NEW"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "FREE PICKS"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Editors' Choice"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Popular in the catalog"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Editors' Choice: Top Apps for Every Task"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Previous"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Next"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "1 application"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "applications"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Get updates"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "1 update"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "updates"
+msgstr ""
+
+#: src/storepages.cpp src/storeviews.cpp
+msgid "Get"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "No applications found."
+msgstr ""
+
+#: src/storepages.cpp
+msgid "1 result"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "results"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "About This App"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "What's New"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Preview"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "No details were published for this application."
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Flatpak"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Search installed applications"
+msgstr ""
+
+#: src/storepages.cpp
+msgid "No applications installed."
+msgstr ""
+
+#: src/storepages.cpp
+msgid "Installed applications"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Version"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Size"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Category"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Updated"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Developer"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Source"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Not available"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Retry"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "FEATURED"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Discover applications"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "No description provided."
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Browse the catalog"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Find tools for work and everyday use."
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Screenshot"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Loading screenshot…"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Click or press Esc to close"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Information"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Website"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Tags"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "License"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Languages"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Unknown source"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Incompatible"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Pause"
+msgstr ""
+
+#: src/storeviews.cpp
+msgid "Resume"
+msgstr ""
+
+#: src/systemtray.cpp
+msgid "Open App Store"
+msgstr ""
+
+#: src/systemtray.cpp
+msgid "Quit"
+msgstr ""
+
+#: lingmo-appstore.desktop
+msgid "Browse and install applications"
+msgstr ""
+
+#: lingmo-appstore.desktop
+msgid "Apps;Store;Software;Install;"
+msgstr ""

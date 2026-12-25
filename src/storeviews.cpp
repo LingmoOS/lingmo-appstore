@@ -4,6 +4,7 @@
 #include "storeviews.h"
 
 #include "base/i18n.h"
+#include "base/process.h"
 
 #include "ui/button.h"
 #include "ui/color_id.h"
@@ -165,7 +166,7 @@ AppListCell::AppListCell(CatalogClient& client)
     , m_percent(addChild<Label>())
 {
     m_name->setName("applicationName");
-    m_name->setFontSize(14);
+    m_name->setFontSize(15);
     m_name->setWeight(600);
     m_name->setElide(Label::Elide::Right);
     m_summary->setName("applicationSummary");
@@ -1133,6 +1134,158 @@ void TextSection::layout()
     m_text->setGeometry({0, 34 + 4, r.width, textHeight});
 }
 
+// InfoSection
+
+namespace {
+
+// The tags the catalog publishes are semicolon-separated; the block shows them
+// as a comma-joined run instead of one opaque string.
+std::string joinedTags(const std::string& tags)
+{
+    std::string result;
+    size_t start = 0;
+    while (start < tags.size()) {
+        const size_t end = tags.find(';', start);
+        const std::string tag = tags.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const size_t first = tag.find_first_not_of(" \t");
+        const size_t last = tag.find_last_not_of(" \t");
+        if (first != std::string::npos) {
+            if (!result.empty()) result += ", ";
+            result += tag.substr(first, last - first + 1);
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return result;
+}
+
+} // namespace
+
+class InfoSection::Row final : public View
+{
+public:
+    explicit Row(std::string title)
+        : m_title(addChild<Label>(std::move(title)))
+        , m_value(addChild<Label>())
+    {
+        m_title->setFontSize(12);
+        m_title->setColor(ColorRecipe(ColorId::DisabledText));
+        m_value->setFontSize(13);
+        m_value->setColor(ColorRecipe(ColorId::Text));
+        m_value->setWrap(true);
+    }
+
+    void setValue(std::string value, bool link = false)
+    {
+        m_value->setText(std::move(value));
+        m_link = link;
+        m_value->setColor(ColorRecipe(m_link ? ColorId::Highlight : ColorId::Text));
+        if (m_link) m_value->setSpans({{m_value->text(), 0, ColorId::Highlight, false, true, {}}});
+        requestLayout();
+    }
+
+    bool isLink() const { return m_link; }
+    std::function<void()> onActivated;
+    bool acceptsPointer() const override { return m_link; }
+
+    double heightForWidth(double width) const override
+    {
+        return m_value->heightForWidth(std::max(0.0, width - 128)) + 6;
+    }
+
+protected:
+    void layout() override
+    {
+        const RectF r = localRect();
+        m_title->setGeometry({0, 0, 120, 18});
+        m_value->setGeometry({128, 0, std::max(0.0, r.width - 128), m_value->heightForWidth(r.width - 128)});
+    }
+
+    void pointerRelease(const PointerEvent&) override
+    {
+        if (m_link && onActivated) onActivated();
+    }
+
+private:
+    Label* m_title;
+    Label* m_value;
+    bool m_link = false;
+};
+
+InfoSection::InfoSection()
+    : m_header(addChild<SectionHeader>(tr("Information")))
+{
+    setName("infoSection");
+}
+
+void InfoSection::clear()
+{
+    for (Row* row : m_rows)
+        takeChild(row);
+    m_rows.clear();
+}
+
+InfoSection::Row* InfoSection::addRow(std::string title)
+{
+    Row* row = addChild<Row>(std::move(title));
+    m_rows.push_back(row);
+    return row;
+}
+
+void InfoSection::setApp(const App& app)
+{
+    clear();
+    if (!app.website.empty()) {
+        Row* row = addRow(tr("Website"));
+        row->setValue(app.website, true);
+        const std::string url = app.website;
+        row->onActivated = [url] {
+            Lingmo::base::Process::startDetached("xdg-open", {url});
+        };
+    }
+    if (!app.tags.empty()) {
+        Row* row = addRow(tr("Tags"));
+        row->setValue(joinedTags(app.tags));
+    }
+    if (!app.license.empty()) {
+        Row* row = addRow(tr("License"));
+        row->setValue(app.license);
+    }
+    if (!app.languages.empty()) {
+        Row* row = addRow(tr("Languages"));
+        row->setValue(app.languages);
+    }
+    setVisible(!m_rows.empty());
+    requestLayout();
+}
+
+SizeF InfoSection::sizeHint() const { return {0, heightForWidth(geometry().width)}; }
+
+double InfoSection::heightForWidth(double width) const
+{
+    if (m_rows.empty()) return 0;
+    double height = 34;
+    for (const Row* row : m_rows) height += row->heightForWidth(width);
+    return height;
+}
+
+void InfoSection::layout()
+{
+    const RectF r = localRect();
+    m_header->setGeometry({0, 0, r.width, 34});
+    double y = 34 + 4;
+    for (Row* row : m_rows) {
+        const double h = row->heightForWidth(r.width);
+        row->setGeometry({0, y, r.width, h});
+        y += h;
+    }
+}
+
+void InfoSection::paint(Painter& painter)
+{
+    (void)painter;
+}
+
 // ScrollPage
 
 ScrollPage::ScrollPage(double gap)
@@ -1388,19 +1541,23 @@ void SourceBadges::setApp(const App& app)
         return std::find(app.sources.begin(), app.sources.end(), source) != app.sources.end();
     };
     // The official repository (which the configured catalog also serves) leads,
-    // and Debian and Flatpak are its sub-badges: they never stand alone. An
-    // application that does not come from the configured URL or the apt
-    // repositories is not recognised, and is marked unknown.
-    if (!has(Source::Official)) {
+    // and Debian and Flatpak are its sub-badges when they appear beside it.
+    // A package the official repository does not carry still has a real origin:
+    // a Flatpak-only or Debian-only application shows that badge, never the
+    // orange "unknown" pill.
+    if (has(Source::Official)) {
+        add(Source::Official);
+        // The sub-badge beside the official one: Flatpak first, then Debian,
+        // the archive being the lowest priority of the origins.
+        if (has(Source::Flatpak)) add(Source::Flatpak);
+        else if (has(Source::Debian)) add(Source::Debian);
+    } else if (has(Source::Flatpak)) {
+        add(Source::Flatpak);
+    } else if (has(Source::Debian)) {
+        add(Source::Debian);
+    } else {
         addUnknown();
-        requestLayout();
-        return;
     }
-    add(Source::Official);
-    // The sub-badge beside the official one: Flatpak first, then Debian, the
-    // archive being the lowest priority of the origins.
-    if (has(Source::Flatpak)) add(Source::Flatpak);
-    else if (has(Source::Debian)) add(Source::Debian);
     requestLayout();
 }
 

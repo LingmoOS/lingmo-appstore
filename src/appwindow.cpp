@@ -39,6 +39,7 @@
 #include <cctype>
 #include <cmath>
 #include <csignal>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -50,6 +51,9 @@ namespace AppStore {
 namespace {
 
 constexpr double kSidebarWidth = 232;
+constexpr double kSidebarNarrowWidth = 60;
+// Below this overall window width the sidebar collapses to an icon strip.
+constexpr double kSidebarCollapseThreshold = 1060;
 constexpr double kHeaderHeight = 48;
 constexpr double kPagePadding = 34;
 // The XF86Back / XF86Forward keys, bound as the settings window binds them.
@@ -64,28 +68,37 @@ std::string folded(std::string text)
     return text;
 }
 
+// The folded text an application is matched on: its name, package, summary,
+// developer and tags. Built once per catalog load so typing only scans.
+std::string searchHaystack(const App& app)
+{
+    return folded(app.name + " " + app.package + " " + app.description + " " + app.author + " " + app.tags);
+}
+
 // The sidebar's first-level destinations. Sections that stand for a group of
 // catalog categories carry their keys; Discover and Categories browse all of
-// them.
+// them. `group` is the sidebar's heading above a run of entries; the first
+// entry of a group carries it, the rest repeat an empty heading to stay with it.
 struct Section
 {
     const char* id;
     const char* title;
     const char* icon;
+    const char* group;
     std::vector<const char*> keys;
 };
 
 const std::vector<Section>& sections()
 {
     static const std::vector<Section> values = {
-        {"discover", Lingmo::I18n::trNoop("Discover"), "starred-symbolic", {}},
-        {"create", Lingmo::I18n::trNoop("Create"), "applications-graphics-symbolic", {"image_graphics", "music", "video"}},
-        {"work", Lingmo::I18n::trNoop("Work"), "applications-office-symbolic", {"office", "reading"}},
-        {"play", Lingmo::I18n::trNoop("Games"), "applications-games-symbolic", {"games"}},
-        {"develop", Lingmo::I18n::trNoop("Develop"), "applications-development-symbolic", {"development"}},
-        {"categories", Lingmo::I18n::trNoop("Categories"), "view-grid-symbolic", {}},
-        {"updates", Lingmo::I18n::trNoop("Updates"), "system-software-update-symbolic", {}},
-        {"installed", Lingmo::I18n::trNoop("Installed"), "applications-system-symbolic", {}},
+        {"discover", Lingmo::I18n::trNoop("Discover"), "starred-symbolic", Lingmo::I18n::trNoop("Browse"), {}},
+        {"categories", Lingmo::I18n::trNoop("Categories"), "view-grid-symbolic", "", {}},
+        {"create", Lingmo::I18n::trNoop("Create"), "applications-graphics-symbolic", Lingmo::I18n::trNoop("Categories"), {"image_graphics", "music", "video"}},
+        {"work", Lingmo::I18n::trNoop("Work"), "applications-office-symbolic", "", {"office", "reading"}},
+        {"play", Lingmo::I18n::trNoop("Games"), "applications-games-symbolic", "", {"games"}},
+        {"develop", Lingmo::I18n::trNoop("Develop"), "applications-development-symbolic", "", {"development"}},
+        {"updates", Lingmo::I18n::trNoop("Updates"), "system-software-update-symbolic", Lingmo::I18n::trNoop("Manage"), {}},
+        {"installed", Lingmo::I18n::trNoop("Installed"), "applications-system-symbolic", "", {}},
     };
     return values;
 }
@@ -184,17 +197,31 @@ public:
         requestLayout();
     }
 
+    // The sidebar's current width, so the menu button tracks its right edge
+    // (and centres in the strip when the sidebar collapses).
+    void setSidebarWidth(double width)
+    {
+        if (width == m_sidebarWidth)
+            return;
+        m_sidebarWidth = width;
+        requestLayout();
+    }
+
     HeaderButton* menuButton() const { return m_menu; }
 
 protected:
     void layout() override
     {
-        m_menu->setGeometry({kSidebarWidth - 44, std::round((localRect().height - 30) / 2), 30, 30});
+        const double x = m_sidebarWidth < kSidebarWidth
+                             ? std::round((m_sidebarWidth - 30) / 2)
+                             : kSidebarWidth - 44;
+        m_menu->setGeometry({x, std::round((localRect().height - 30) / 2), 30, 30});
     }
 
 private:
     HeaderButton* m_menu;
     std::function<void(View*)> m_openMenu;
+    double m_sidebarWidth = kSidebarWidth;
 };
 
 class SidebarPane final : public View
@@ -216,7 +243,10 @@ public:
         m_list->setName("sidebarNavigation");
 
         std::vector<SidebarList::Entry> entries;
-        for (const Section& section : sections()) entries.push_back({section.id, tr(section.title), section.icon});
+        for (const Section& section : sections()) {
+            SidebarList::Entry entry{section.id, tr(section.title), section.icon, tr(section.group)};
+            entries.push_back(std::move(entry));
+        }
         m_list->setEntries(std::move(entries));
         // The entries' own glyph in the theme's colour, not the SDK's tile; and
         // no tooltip, as the label is always in view.
@@ -239,6 +269,19 @@ public:
     void setSearchText(std::string text) { m_search->setText(std::move(text)); }
     std::string searchText() const { return m_search->text(); }
 
+    // Narrow-window mode: the pane shrinks to a strip of icons; the app title
+    // and search box hide, and the list collapses to icons with tooltips.
+    void setCollapsed(bool collapsed)
+    {
+        if (collapsed == m_collapsed)
+            return;
+        m_collapsed = collapsed;
+        m_appName->setVisible(!collapsed);
+        m_search->setVisible(!collapsed);
+        m_list->setCollapsed(collapsed);
+        requestLayout();
+    }
+
 protected:
     void layout() override
     {
@@ -246,7 +289,9 @@ protected:
         const double inset = 22;
         m_appName->setGeometry({inset, 16, std::max(0.0, r.width - 2 * inset), 22});
         m_search->setGeometry({14, 52, std::max(0.0, r.width - 28), 30});
-        const double navTop = 96;
+        // Expanded, the list starts under the search; collapsed, it starts at
+        // the top since the title and search are hidden.
+        const double navTop = m_collapsed ? 16 : 96;
         const double listWidth = std::max(0.0, r.width - 20);
         m_list->setGeometry({10, navTop, listWidth, m_list->heightForWidth(listWidth)});
     }
@@ -256,6 +301,7 @@ private:
     SearchField* m_search;
     SidebarList* m_list;
     std::function<void(const std::string&)> m_activated;
+    bool m_collapsed = false;
 };
 
 // Root
@@ -267,11 +313,15 @@ class TransferRow final : public View
 public:
     TransferRow(std::string name)
         : m_name(addChild<Label>(std::move(name)))
+        , m_status(addChild<Label>())
         , m_spinner(addChild<BusyIndicator>())
         , m_bar(addChild<ProgressBar>())
     {
         m_name->setElide(Label::Elide::Right);
         m_name->setFontSize(13);
+        m_status->setElide(Label::Elide::Right);
+        m_status->setFontSize(11);
+        m_status->setColor(ColorRecipe(ColorId::DisabledText));
         m_spinner->setVisible(false);
         m_bar->setValue(0);
     }
@@ -283,23 +333,53 @@ public:
         m_spinner->setVisible(busy);
         m_bar->setVisible(!busy);
         m_bar->setIndeterminate(busy);
+        if (busy) m_status->setText(tr("Waiting…"));
         requestLayout();
     }
     void setProgress(double progress) { m_bar->setValue(progress); }
+    // The byte counts and rate of the download, shown beside the bar.
+    void setProgressInfo(std::uint64_t downloaded, std::uint64_t total, double bytesPerSecond)
+    {
+        std::string text = formatBytes(downloaded);
+        if (total > 0) text += " / " + formatBytes(total);
+        if (bytesPerSecond > 0) text += "  ·  " + formatBytes(static_cast<std::uint64_t>(bytesPerSecond)) + "/s";
+        m_status->setText(std::move(text));
+    }
 
-    SizeF sizeHint() const override { return {220, 44}; }
+    SizeF sizeHint() const override { return {220, 48}; }
 
 protected:
     void layout() override
     {
         const RectF r = localRect();
         m_name->setGeometry({12, 4, r.width - 24, 18});
-        if (m_spinner->isVisible()) m_spinner->setGeometry({12, 24, 16, 16});
-        else m_bar->setGeometry({12, 26, r.width - 24, 4});
+        if (m_spinner->isVisible()) {
+            m_spinner->setGeometry({12, 26, 16, 16});
+            m_status->setGeometry({34, 26, r.width - 46, 16});
+        } else {
+            m_bar->setGeometry({12, 30, r.width - 24, 4});
+            m_status->setGeometry({12, 36, r.width - 24, 14});
+        }
     }
 
 private:
+    static std::string formatBytes(std::uint64_t bytes)
+    {
+        const char* units[] = {"B", "KB", "MB", "GB"};
+        double value = static_cast<double>(bytes);
+        int unit = 0;
+        while (value >= 1024.0 && unit < 3) {
+            value /= 1024.0;
+            ++unit;
+        }
+        char buffer[32];
+        if (unit == 0) std::snprintf(buffer, sizeof(buffer), "%llu %s", static_cast<unsigned long long>(bytes), units[unit]);
+        else std::snprintf(buffer, sizeof(buffer), "%.1f %s", value, units[unit]);
+        return buffer;
+    }
+
     Label* m_name;
+    Label* m_status;
     BusyIndicator* m_spinner;
     ProgressBar* m_bar;
 };
@@ -417,6 +497,7 @@ public:
         m_installed->onUpdate = [this](const InstalledApp& app) { m_owner.updatePackage(app); };
         m_updatesPage->onUpdate = [this](const InstalledApp& app) { m_owner.updatePackage(app); };
         m_updatesPage->onUpdateAll = [this] { m_owner.updateAll(); };
+        m_updatesPage->onGetUpdates = [this] { m_owner.getUpdates(); };
         m_updatesPage->onOpen = [this](const InstalledApp& app) { m_owner.launchInstalled(app); };
         m_updatesPage->onRetry = [this] { m_owner.loadUpdates(); };
         m_results->onRetry = [this] { m_owner.searchAll(m_owner.m_searchQuery); };
@@ -429,6 +510,8 @@ public:
         m_categories->onAction = action;
         m_browse->onAction = action;
         m_results->onAction = action;
+        m_discover->onRetry = [this] { m_owner.refresh(); };
+        m_browse->onRetry = [this] { m_owner.refresh(); };
         m_discover->actionLabel = actionLabel;
         m_categories->actionLabel = actionLabel;
         m_browse->actionLabel = actionLabel;
@@ -500,6 +583,12 @@ public:
         if (page == Page::Discover) m_discover->setStatus(text);
         else if (page == Page::Section) m_browse->setStatus(text);
         else if (page == Page::Results) m_results->setStatus(text);
+    }
+
+    void setStatusRetry(Page page, bool visible)
+    {
+        if (page == Page::Discover) m_discover->setRetryVisible(visible);
+        else if (page == Page::Section) m_browse->setRetryVisible(visible);
     }
 
     void setResults(const std::string& query, const std::vector<App>& apps, const std::string& status)
@@ -598,7 +687,7 @@ public:
         const std::vector<AppWindow::Transfer> transfers = m_owner.m_transfers;
         auto body = std::make_unique<TransfersBody>();
         body->setName("transfersList");
-        const double rowHeight = 44;
+        const double rowHeight = 48;
         if (transfers.empty()) {
             auto* empty = body->addChild<Label>(tr("No downloads or installations in progress."));
             empty->setFontSize(13);
@@ -610,7 +699,10 @@ public:
             for (const AppWindow::Transfer& transfer : transfers) {
                 auto* row = body->addChild<TransferRow>(transfer.name);
                 row->setBusy(transfer.busy);
-                if (!transfer.busy) row->setProgress(transfer.progress);
+                if (!transfer.busy) {
+                    row->setProgress(transfer.progress);
+                    row->setProgressInfo(transfer.downloaded, transfer.total, transfer.bytesPerSecond);
+                }
                 row->setGeometry({0, y, 232, rowHeight});
                 y += rowHeight;
             }
@@ -642,14 +734,23 @@ protected:
     void layout() override
     {
         const RectF r = localRect();
-        m_sidebar->setGeometry({0, 0, kSidebarWidth, r.height});
-        m_content->setGeometry({kSidebarWidth, 0, std::max(0.0, r.width - kSidebarWidth), r.height});
+        // Collapse the sidebar to an icon strip when the window narrows, so the
+        // content keeps its room; expand it again once there is space.
+        const bool narrow = r.width < kSidebarCollapseThreshold;
+        if (narrow != m_narrow) {
+            m_narrow = narrow;
+            m_sidebar->setCollapsed(narrow);
+        }
+        m_sidebarWidth = narrow ? kSidebarNarrowWidth : kSidebarWidth;
+        m_sidebar->setGeometry({0, 0, m_sidebarWidth, r.height});
+        m_content->setGeometry({m_sidebarWidth, 0, std::max(0.0, r.width - m_sidebarWidth), r.height});
         m_windowHeader->setGeometry({0, 0, r.width, kHeaderHeight});
+        m_headerContent->setSidebarWidth(m_sidebarWidth);
 
         const RectF c = m_content->localRect();
         // The overlay shares the content's column, so the header's items sit on
         // the same x as the pages below them.
-        m_headerOverlay->setGeometry({kSidebarWidth, 0, std::max(0.0, r.width - kSidebarWidth), kHeaderHeight});
+        m_headerOverlay->setGeometry({m_sidebarWidth, 0, std::max(0.0, r.width - m_sidebarWidth), kHeaderHeight});
         // Two 30px segments; the title starts one gap after the plate.
         const double navigationWidth = 60;
         const double titleX = 16 + navigationWidth + 12;
@@ -686,7 +787,7 @@ protected:
         if (m_glassDark && *m_glassDark == theme.darkMode && m_glassAvailable && *m_glassAvailable == glassAvailable
             && m_windowActive && *m_windowActive == active && m_blurHeight == geometry().height && m_blurScale == scale)
             return;
-        const double blurWidth = std::round(kSidebarWidth * scale) / scale;
+        const double blurWidth = std::round(m_sidebarWidth * scale) / scale;
         if (glassAvailable) {
             m_owner.m_window.setBackgroundColor(Color{0, 0, 0, 0});
             GlassMaterial glass;
@@ -715,11 +816,11 @@ protected:
     {
         const Theme& theme = Theme::current();
         const bool glassAvailable = m_owner.m_window.backgroundGlassAvailable();
-        painter.fillRect({kSidebarWidth, 0, std::max(0.0, geometry().width - kSidebarWidth), geometry().height},
+        painter.fillRect({m_sidebarWidth, 0, std::max(0.0, geometry().width - m_sidebarWidth), geometry().height},
                          theme.secondBackground);
         const Color sidebar = theme.darkMode ? theme.background.lighter(1.5) : theme.background.darker(1.05);
-        painter.fillRect({0, 0, kSidebarWidth, geometry().height}, glassAvailable ? sidebar.withAlpha(0.7) : theme.background);
-        painter.drawVerticalLine(kSidebarWidth - 1, 0, geometry().height, theme.text.withAlpha(0.07),
+        painter.fillRect({0, 0, m_sidebarWidth, geometry().height}, glassAvailable ? sidebar.withAlpha(0.7) : theme.background);
+        painter.drawVerticalLine(m_sidebarWidth - 1, 0, geometry().height, theme.text.withAlpha(0.07),
                                  painter.borderWidth(1));
     }
 
@@ -758,6 +859,8 @@ private:
     std::optional<bool> m_windowActive;
     double m_blurHeight = -1;
     double m_blurScale = -1;
+    double m_sidebarWidth = kSidebarWidth;
+    bool m_narrow = false;
 };
 
 // AppWindow
@@ -1096,20 +1199,23 @@ std::vector<GlobalMenu::Entry> AppWindow::menuEntries()
 
 void AppWindow::showMenu(View* anchor)
 {
+    // The local fallback menu is built from the same entries as the global
+    // menu, so their actions, shortcuts and disabled states stay in step. The
+    // View/Help structure below mirrors menuEntries().
+    const std::function<void(Menu*, const std::vector<GlobalMenu::Entry>&)> addEntries =
+        [&](Menu* menu, const std::vector<GlobalMenu::Entry>& entries) {
+            for (const GlobalMenu::Entry& entry : entries) {
+                if (!entry.children.empty()) {
+                    Menu* submenu = menu->addSubmenu(entry.label);
+                    addEntries(submenu, entry.children);
+                } else {
+                    const size_t index = menu->addItem(entry.label, entry.action, entry.shortcut);
+                    menu->setItemEnabled(index, entry.enabled);
+                }
+            }
+        };
     m_localMenu = std::make_unique<Menu>();
-    auto* view = m_localMenu->addSubmenu(tr("View"));
-    view->addItem(tr("Back"), [this] { goBack(); }, "Alt+Left");
-    view->addItem(tr("Forward"), [this] { goForward(); }, "Alt+Right");
-    view->addItem(tr("Refresh"), [this] { refresh(); }, "Ctrl+R");
-    view->addItem(tr("Search"), [this] { if (m_root) m_root->focusSearch(); }, "Ctrl+F");
-    view->addItem(tr("Installed Applications"), [this] { openManagement(); });
-    view->addItem(tr("Updates"), [this] { openUpdates(); });
-    view->addItem(tr("Check for Updates"), [this] {
-        refresh();
-        openUpdates();
-    });
-    auto* help = m_localMenu->addSubmenu(tr("Help"));
-    help->addItem(tr("About App Store"), [this] { showAbout(); }, "F1");
+    addEntries(m_localMenu.get(), menuEntries());
     m_localMenu->popupFor(anchor);
 }
 
@@ -1221,8 +1327,7 @@ void AppWindow::applyRoute(const Route& route, bool reload)
         const std::string needle = folded(m_route.query);
         m_visibleApps.clear();
         for (const App& app : m_apps) {
-            const std::string haystack = folded(app.name + " " + app.package + " " + app.description + " " + app.author);
-            if (needle.empty() || haystack.find(needle) != std::string::npos) m_visibleApps.push_back(app);
+            if (needle.empty() || searchHaystack(app).find(needle) != std::string::npos) m_visibleApps.push_back(app);
         }
         m_resultBase = m_visibleApps;
         if (m_root) {
@@ -1299,6 +1404,8 @@ void AppWindow::loadKeys(const std::vector<std::string>& keys, Page page, const 
     if (cached != m_catalogCache.end()) {
         m_apps = cached->second;
         m_visibleApps = m_apps;
+        m_searchHaystacks.reserve(m_apps.size());
+        for (const App& app : m_apps) m_searchHaystacks.push_back(searchHaystack(app));
         if (m_root) {
             m_root->setBrowseApps(page, m_visibleApps);
             m_root->setStatus(page, {});
@@ -1319,6 +1426,8 @@ void AppWindow::loadKeys(const std::vector<std::string>& keys, Page page, const 
             for (const App& app : all->second)
                 if (std::find(keys.begin(), keys.end(), app.category) != keys.end()) m_apps.push_back(app);
             m_visibleApps = m_apps;
+            m_searchHaystacks.reserve(m_apps.size());
+            for (const App& app : m_apps) m_searchHaystacks.push_back(searchHaystack(app));
             if (m_root) m_root->setStatus(page, {});
             if (m_root) m_root->setBrowseApps(page, m_visibleApps);
         }
@@ -1399,17 +1508,25 @@ void AppWindow::loadKeys(const std::vector<std::string>& keys, Page page, const 
                          }
                          mergeByPackage(m_apps);
                          m_visibleApps = m_apps;
+                         // The searchable text, folded once per catalog load so
+                         // typing and filtering only scan it, never re-fold.
+                         m_searchHaystacks.reserve(m_apps.size());
+                         for (const App& app : m_apps) m_searchHaystacks.push_back(searchHaystack(app));
                          if (!m_apps.empty()) m_catalogCache[cacheKey] = m_apps;
                          if (m_root) {
                              m_root->setBrowseApps(page, m_visibleApps);
+                             const bool allFailed = *failed == total;
                              if (m_apps.empty())
-                                 m_root->setStatus(page, *failed == total
+                                 m_root->setStatus(page, allFailed
                                                              ? (lastError->empty()
                                                                     ? tr("Could not load the catalog. Check your connection and retry.")
                                                                     : tr("Catalog request failed: ") + *lastError)
                                                              : tr("No applications are currently available."));
                              else
                                  m_root->setStatus(page, {});
+                             // A failed request offers Retry on the browse pages;
+                             // an empty catalog with no error does not.
+                             m_root->setStatusRetry(page, m_apps.empty() && allFailed);
                          }
                      });
     }
@@ -1439,10 +1556,7 @@ void AppWindow::applySearch(const std::string& query)
     // behind it: the local matches found before the request stay visible.
     m_visibleApps.clear();
     for (const App& app : m_resultBase) {
-        if (needle.empty() ||
-            folded(app.name + " " + app.package + " " + app.description + " " + app.author).find(needle) !=
-                std::string::npos)
-            m_visibleApps.push_back(app);
+        if (needle.empty() || searchHaystack(app).find(needle) != std::string::npos) m_visibleApps.push_back(app);
     }
     if (m_root) {
         m_root->present(Page::Results, resultsTitle(query));
@@ -1836,7 +1950,8 @@ const InstalledApp* AppWindow::installedAppFor(const std::string& package) const
 bool AppWindow::operationBusy() const
 {
     return m_install.running || m_batch.running ||
-           (m_uninstallProcess && m_uninstallProcess->isRunning());
+           (m_uninstallProcess && m_uninstallProcess->isRunning()) ||
+           (m_refreshProcess && m_refreshProcess->isRunning());
 }
 
 void AppWindow::uninstallPackage(std::string package, Source source)
@@ -2016,6 +2131,58 @@ void AppWindow::refreshAfterSystemChange()
     });
     registry.scheduleScan();
     loadUpdates();
+}
+
+void AppWindow::getUpdates()
+{
+    if (operationBusy()) {
+        showToast(tr("Another operation is in progress."));
+        return;
+    }
+    if (m_offline) {
+        loadUpdates();
+        return;
+    }
+    // Refreshing the apt indexes needs root; the Flatpak metadata refresh does
+    // not. Both finish before the list is re-checked, so a candidate is no
+    // longer bound to the indexes that were on disk.
+    const uint64_t generation = ++m_updatesGeneration;
+    if (m_root) {
+        m_root->setUpdatesStatus(tr("Refreshing the indexes…"));
+        m_root->setUpdatesRetry(false);
+        m_root->setUpdatesBusy(true);
+    }
+    m_refreshProcess = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+    m_refreshProcess->onFinished = [this, generation](int code, bool crashed) {
+        if (generation != m_updatesGeneration) return;
+        const bool aptOk = code == 0 && !crashed;
+        auto finish = [this, generation, aptOk] {
+            if (generation != m_updatesGeneration) return;
+            if (m_root) m_root->setUpdatesBusy(false);
+            if (!aptOk) {
+                m_root->setUpdatesStatus(tr("Could not refresh the indexes."));
+                m_root->setUpdatesRetry(true);
+                return;
+            }
+            // The indexes are fresh; ask for the update list again.
+            loadUpdates();
+        };
+        if (!aptOk || !Flatpak::available()) {
+            finish();
+            return;
+        }
+        m_updatesQuery = std::make_unique<Lingmo::base::Process>(&m_application.loop());
+        m_updatesQuery->onFinished = [this, generation, finish](int, bool) {
+            if (generation != m_updatesGeneration) return;
+            finish();
+        };
+        if (!m_updatesQuery->start("flatpak", {"update", "--appstream"})) finish();
+    };
+    if (!m_refreshProcess->start("pkexec", {"apt-get", "update"})) {
+        if (m_root) m_root->setUpdatesBusy(false);
+        m_root->setUpdatesStatus(tr("Could not refresh the indexes."));
+        m_root->setUpdatesRetry(true);
+    }
 }
 
 void AppWindow::loadUpdates()
@@ -2289,6 +2456,19 @@ void AppWindow::upsertTransfer(const std::string& package, const std::string& na
     refreshTransfers();
 }
 
+void AppWindow::upsertTransferBytes(const std::string& package, std::uint64_t downloaded, std::uint64_t total,
+                                    double bytesPerSecond)
+{
+    for (Transfer& transfer : m_transfers) {
+        if (transfer.package == package) {
+            transfer.downloaded = downloaded;
+            transfer.total = total;
+            transfer.bytesPerSecond = bytesPerSecond;
+            return;  // the byte counts only show when the bubble opens
+        }
+    }
+}
+
 void AppWindow::removeTransfer(const std::string& package)
 {
     for (size_t i = 0; i < m_transfers.size(); ++i) {
@@ -2382,12 +2562,13 @@ void AppWindow::installCurrentApp()
                           if (!m_installProcess->start("pkexec", {"/usr/local/bin/ssinstall", deb.string(), "--delete-after-install"}))
                               finishInstall(token, false, tr("Could not start the installer."));
                       },
-                      [this, package, name, token](double progress) {
+                      [this, package, name, token](const CatalogClient::ProgressInfo& info) {
                           if (!installCurrent(token)) return;
                           // The name belongs to this download, not to whatever
                           // application the window happens to be showing now.
-                          upsertTransfer(package, name, progress, false);
-                          setInstallRunningProgress(progress);
+                          upsertTransfer(package, name, info.fraction, false);
+                          upsertTransferBytes(package, info.downloaded, info.total, info.bytesPerSecond);
+                          setInstallRunningProgress(info.fraction);
                       });
 }
 

@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: lingmo-appstore\n"
 "Report-Msgid-Bugs-To: https://github.com/LingmoOS\n"
-"POT-Creation-Date: 2026-12-05 12:34+0800\n"
+"POT-Creation-Date: 2026-12-26 02:59+0800\n"
 "PO-Revision-Date: 2026-12-05 03:00+0800\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -19,6 +19,14 @@ msgstr ""
 #: src/appwindow.cpp
 msgid "Discover"
 msgstr "探索"
+
+#: src/appwindow.cpp
+msgid "Browse"
+msgstr "浏览"
+
+#: src/appwindow.cpp
+msgid "Categories"
+msgstr "类别"
 
 #: src/appwindow.cpp
 msgid "Create"
@@ -37,8 +45,12 @@ msgid "Develop"
 msgstr "开发"
 
 #: src/appwindow.cpp
-msgid "Categories"
-msgstr "类别"
+msgid "Updates"
+msgstr "更新"
+
+#: src/appwindow.cpp
+msgid "Manage"
+msgstr "管理"
 
 #: src/appwindow.cpp
 msgid "Installed"
@@ -56,7 +68,7 @@ msgstr "的结果"
 msgid "Application menu"
 msgstr "应用菜单"
 
-#: src/appwindow.cpp lingmo-appstore.desktop
+#: src/appwindow.cpp src/systemtray.cpp lingmo-appstore.desktop
 msgid "App Store"
 msgstr "应用商店"
 
@@ -64,33 +76,9 @@ msgstr "应用商店"
 msgid "Search"
 msgstr "搜索"
 
-#: src/storeviews.cpp
-msgid "Official"
-msgstr "官方"
-
-#: src/storeviews.cpp
-msgid "Unknown source"
-msgstr "未知来源"
-
-#: src/storeviews.cpp
-msgid "Incompatible"
-msgstr "不兼容"
-
 #: src/appwindow.cpp
-msgid "Installing the package…"
-msgstr "正在安装软件包…"
-
-#: src/appwindow.cpp
-msgid "Downloads and installations"
-msgstr "下载与安装"
-
-#: src/appwindow.cpp
-msgid "No downloads or installations in progress."
-msgstr "当前没有正在进行的下载或安装。"
-
-#: src/storepages.cpp
-msgid "Requesting…"
-msgstr "正在请求…"
+msgid "Waiting…"
+msgstr "等待中…"
 
 #: src/appwindow.cpp
 msgid "Back"
@@ -105,12 +93,84 @@ msgid "Refresh applications"
 msgstr "刷新应用"
 
 #: src/appwindow.cpp
+msgid "Downloads and installations"
+msgstr "下载与安装"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Open"
+msgstr "打开"
+
+#: src/appwindow.cpp
+msgid "No downloads or installations in progress."
+msgstr "当前没有正在进行的下载或安装。"
+
+#: src/appwindow.cpp
+msgid "Downloading…"
+msgstr "正在下载…"
+
+#: src/appwindow.cpp
+msgid "Update complete."
+msgstr "更新完成。"
+
+#: src/appwindow.cpp
+msgid "Installation complete."
+msgstr "安装成功"
+
+#: src/appwindow.cpp
+msgid "Update failed."
+msgstr "更新失败。"
+
+#: src/appwindow.cpp
+msgid "Installation failed."
+msgstr "安装失败"
+
+#: src/appwindow.cpp
+msgid "Application"
+msgstr "应用"
+
+#: src/appwindow.cpp
+msgid "updated successfully."
+msgstr "更新成功。"
+
+#: src/appwindow.cpp
+msgid "installed successfully."
+msgstr "安装成功。"
+
+#: src/appwindow.cpp
+msgid "could not be updated."
+msgstr "无法更新。"
+
+#: src/appwindow.cpp
+msgid "could not be installed."
+msgstr "无法安装。"
+
+#: src/appwindow.cpp
+msgid "Paused."
+msgstr "已暂停。"
+
+#: src/appwindow.cpp src/storeviews.cpp
+msgid "Installing…"
+msgstr "正在安装…"
+
+#: src/appwindow.cpp
+msgid "Cancelled."
+msgstr "已取消。"
+
+#: src/appwindow.cpp
 msgid "View"
 msgstr "视图"
 
 #: src/appwindow.cpp
 msgid "Refresh"
 msgstr "刷新"
+
+#: src/appwindow.cpp
+msgid "Installed Applications"
+msgstr "已安装应用"
+
+#: src/appwindow.cpp
+msgid "Check for Updates"
+msgstr "检查更新"
 
 #: src/appwindow.cpp
 msgid "Help"
@@ -121,26 +181,16 @@ msgid "About App Store"
 msgstr "关于应用商店"
 
 #: src/appwindow.cpp
-msgid ""
-"Browse and install applications from the official repository, the Debian "
-"archive and Flathub."
+msgid "Browse and install applications from the official repository, the Debian archive and Flathub."
 msgstr "浏览并安装来自官方仓库、Debian 归档与 Flathub 的应用。"
 
 #: src/appwindow.cpp
 msgid "Applications"
 msgstr "应用"
 
-#: src/appwindow.cpp
+#: src/appwindow.cpp src/storepages.cpp
 msgid "No matching applications."
 msgstr "没有匹配的应用。"
-
-#: src/appwindow.cpp
-msgid "Application"
-msgstr "应用"
-
-#: src/appwindow.cpp
-msgid "installed successfully."
-msgstr "安装成功。"
 
 #: src/appwindow.cpp
 msgid "Loading featured applications…"
@@ -167,8 +217,16 @@ msgid "Searching the catalog…"
 msgstr "正在搜索应用目录…"
 
 #: src/appwindow.cpp
-msgid "Search request failed."
-msgstr "搜索请求失败。"
+msgid "Search failed; showing local results."
+msgstr "搜索失败，显示本地结果。"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Update"
+msgstr "更新"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Install"
+msgstr "安装"
 
 #: src/appwindow.cpp
 msgid "Loading application information…"
@@ -179,16 +237,44 @@ msgid "Could not load application details."
 msgstr "无法载入应用详情。"
 
 #: src/appwindow.cpp
-msgid "Size unavailable"
-msgstr "大小未知"
+msgid "Reading installed applications…"
+msgstr "正在读取已安装应用…"
 
 #: src/appwindow.cpp
 msgid "Could not read installed applications."
 msgstr "无法读取已安装应用。"
 
 #: src/appwindow.cpp
-msgid "Could not read the Flatpak applications."
-msgstr "无法读取 Flatpak 应用。"
+msgid "Size unavailable"
+msgstr "大小未知"
+
+#: src/appwindow.cpp
+msgid "Another installation is in progress."
+msgstr "另一个安装正在进行。"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Uninstall"
+msgstr "卸载"
+
+#: src/appwindow.cpp
+msgid "will be removed from this system."
+msgstr "将从系统中移除。"
+
+#: src/appwindow.cpp
+msgid "Cancel"
+msgstr "取消"
+
+#: src/appwindow.cpp
+msgid "Removing…"
+msgstr "正在卸载…"
+
+#: src/appwindow.cpp
+msgid "uninstalled."
+msgstr "已卸载。"
+
+#: src/appwindow.cpp
+msgid "could not be removed."
+msgstr "无法卸载。"
 
 #: src/appwindow.cpp
 msgid "Could not start the Flatpak uninstaller."
@@ -198,53 +284,69 @@ msgstr "无法启动 Flatpak 卸载程序。"
 msgid "Could not start the package uninstaller."
 msgstr "无法启动卸载程序。"
 
-#: src/appwindow.cpp
-msgid "Installing the Flatpak application…"
-msgstr "正在安装 Flatpak 应用…"
+#: src/appwindow.cpp src/storeviews.cpp
+msgid "Updating…"
+msgstr "正在更新…"
 
 #: src/appwindow.cpp
-msgid "Installation complete."
-msgstr "安装成功"
+msgid "Could not start the updater."
+msgstr "无法启动更新程序。"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Everything is up to date."
+msgstr "所有应用均为最新。"
+
+#: src/appwindow.cpp src/storepages.cpp
+msgid "Update all"
+msgstr "全部更新"
 
 #: src/appwindow.cpp
-msgid "Installation failed."
-msgstr "安装失败"
+msgid "Updating"
+msgstr "正在更新"
 
 #: src/appwindow.cpp
-msgid "Downloading…"
-msgstr "正在下载…"
+msgid "application updated."
+msgstr "个应用已更新。"
 
 #: src/appwindow.cpp
-msgid "Installing…"
-msgstr "正在安装…"
+msgid "applications updated."
+msgstr "个应用已更新。"
 
 #: src/appwindow.cpp
-msgid "Installation failed. Check the system package log."
-msgstr "安装失败，请检查系统软件包日志。"
+msgid "Another operation is in progress."
+msgstr "另一项操作正在进行。"
 
 #: src/appwindow.cpp
-msgid "Could not start the Flatpak installer."
-msgstr "无法启动 Flatpak 安装程序。"
+msgid "Refreshing the indexes…"
+msgstr "正在刷新索引…"
+
+#: src/appwindow.cpp
+msgid "Could not refresh the indexes."
+msgstr "无法刷新索引。"
+
+#: src/appwindow.cpp
+msgid "Checking for updates…"
+msgstr "正在检查更新…"
+
+#: src/appwindow.cpp
+msgid "New version"
+msgstr "新版本"
+
+#: src/appwindow.cpp
+msgid "Could not check for updates."
+msgstr "无法检查更新。"
+
+#: src/appwindow.cpp
+msgid "Could not start"
+msgstr "无法启动"
+
+#: src/appwindow.cpp
+msgid "Could not start the installer."
+msgstr "无法启动安装程序。"
 
 #: src/appwindow.cpp
 msgid "This application has no downloadable package."
 msgstr "该应用没有可下载的安装包。"
-
-#: src/appwindow.cpp
-msgid "Downloading package…"
-msgstr "正在下载安装包…"
-
-#: src/appwindow.cpp
-msgid "Package download failed."
-msgstr "安装包下载失败。"
-
-#: src/appwindow.cpp
-msgid "Verifying and installing…"
-msgstr "正在校验并安装…"
-
-#: src/appwindow.cpp
-msgid "Could not start the package installer."
-msgstr "无法启动安装程序。"
 
 # The catalog's category titles, translated where an entry is shown.
 #: src/catalog.cpp
@@ -295,17 +397,9 @@ msgstr "主题"
 msgid "Other"
 msgstr "其他"
 
-#: src/storepages.cpp
-msgid "Website: "
-msgstr "网站："
-
-#: src/storepages.cpp
-msgid "Tags: "
-msgstr "标签："
-
-#: src/storepages.cpp
-msgid "No details were published for this application."
-msgstr "该应用未发布详细介绍。"
+#: src/catalog.cpp src/storeviews.cpp
+msgid "Official"
+msgstr "官方"
 
 #: src/storepages.cpp
 msgid "Version "
@@ -332,6 +426,14 @@ msgid "Editors' Choice: Top Apps for Every Task"
 msgstr "编辑精选：适合各类任务的必备应用"
 
 #: src/storepages.cpp
+msgid "Previous"
+msgstr "上一页"
+
+#: src/storepages.cpp
+msgid "Next"
+msgstr "下一页"
+
+#: src/storepages.cpp
 msgid "1 application"
 msgstr "1 个应用"
 
@@ -339,9 +441,25 @@ msgstr "1 个应用"
 msgid "applications"
 msgstr "个应用"
 
+#: src/storepages.cpp
+msgid "Get updates"
+msgstr "检查更新"
+
+#: src/storepages.cpp
+msgid "1 update"
+msgstr "1 个更新"
+
+#: src/storepages.cpp
+msgid "updates"
+msgstr "个更新"
+
 #: src/storepages.cpp src/storeviews.cpp
 msgid "Get"
 msgstr "获取"
+
+#: src/storepages.cpp
+msgid "No applications found."
+msgstr "未找到应用。"
 
 #: src/storepages.cpp
 msgid "1 result"
@@ -352,52 +470,32 @@ msgid "results"
 msgstr "个结果"
 
 #: src/storepages.cpp
-msgid "No applications found."
-msgstr "未找到应用。"
-
-#: src/storepages.cpp
-msgid "Install"
-msgstr "安装"
-
-#: src/appwindow.cpp
-msgid "Update"
-msgstr "更新"
-
-#: src/storepages.cpp
 msgid "About This App"
 msgstr "关于此应用"
+
+#: src/storepages.cpp
+msgid "What's New"
+msgstr "新内容"
 
 #: src/storepages.cpp
 msgid "Preview"
 msgstr "预览"
 
-#: src/storeviews.cpp
-msgid "Screenshot"
-msgstr "截图"
-
-#: src/storeviews.cpp
-msgid "Click or press Esc to close"
-msgstr "点击或按 Esc 关闭"
-
-#: src/storeviews.cpp
-msgid "Loading screenshot…"
-msgstr "正在加载截图…"
-
 #: src/storepages.cpp
-msgid "Previous"
-msgstr "上一页"
-
-#: src/storepages.cpp
-msgid "Next"
-msgstr "下一页"
-
-#: src/storepages.cpp
-msgid "Uninstall"
-msgstr "卸载"
+msgid "No details were published for this application."
+msgstr "该应用未发布详细介绍。"
 
 #: src/storepages.cpp
 msgid "Flatpak"
 msgstr "Flatpak"
+
+#: src/storepages.cpp
+msgid "Search installed applications"
+msgstr "搜索已安装应用"
+
+#: src/storepages.cpp
+msgid "No applications installed."
+msgstr "未安装任何应用。"
 
 #: src/storepages.cpp
 msgid "Installed applications"
@@ -432,6 +530,10 @@ msgid "Not available"
 msgstr "暂无"
 
 #: src/storeviews.cpp
+msgid "Retry"
+msgstr "重试"
+
+#: src/storeviews.cpp
 msgid "FEATURED"
 msgstr "精选推荐"
 
@@ -451,29 +553,53 @@ msgstr "浏览应用目录"
 msgid "Find tools for work and everyday use."
 msgstr "寻找适合工作与日常使用的工具。"
 
-#: lingmo-appstore.desktop
-msgid "Browse and install applications"
-msgstr "浏览并安装应用"
+#: src/storeviews.cpp
+msgid "Screenshot"
+msgstr "截图"
 
-#: lingmo-appstore.desktop
-msgid "Apps;Store;Software;Install;"
-msgstr "应用;商店;软件;安装;"
+#: src/storeviews.cpp
+msgid "Loading screenshot…"
+msgstr "正在加载截图…"
 
-#: src/storepages.cpp
+#: src/storeviews.cpp
+msgid "Click or press Esc to close"
+msgstr "点击或按 Esc 关闭"
+
+#: src/storeviews.cpp
+msgid "Information"
+msgstr "信息"
+
+#: src/storeviews.cpp
+msgid "Website"
+msgstr "网站"
+
+#: src/storeviews.cpp
+msgid "Tags"
+msgstr "标签"
+
+#: src/storeviews.cpp
+msgid "License"
+msgstr "许可证"
+
+#: src/storeviews.cpp
+msgid "Languages"
+msgstr "语言"
+
+#: src/storeviews.cpp
+msgid "Unknown source"
+msgstr "未知来源"
+
+#: src/storeviews.cpp
+msgid "Incompatible"
+msgstr "不兼容"
+
+#: src/storeviews.cpp
 msgid "Pause"
 msgstr "暂停"
 
-#: src/storepages.cpp
+#: src/storeviews.cpp
 msgid "Resume"
 msgstr "继续"
-
-#: src/storepages.cpp
-msgid "Cancel"
-msgstr "取消"
-
-#: src/appwindow.cpp
-msgid "Cancelled."
-msgstr "已取消。"
 
 #: src/systemtray.cpp
 msgid "Open App Store"
@@ -483,147 +609,49 @@ msgstr "打开应用商店"
 msgid "Quit"
 msgstr "退出"
 
-#: src/appwindow.cpp
-msgid "Could not start the installer."
-msgstr "无法启动安装程序。"
+#: lingmo-appstore.desktop
+msgid "Browse and install applications"
+msgstr "浏览并安装应用"
 
-#: src/appwindow.cpp
-msgid "Paused."
-msgstr "已暂停。"
+#: lingmo-appstore.desktop
+msgid "Apps;Store;Software;Install;"
+msgstr "应用;商店;软件;安装;"
 
-#: src/appwindow.cpp
-msgid "Updates"
-msgstr "更新"
+#~ msgid "Installing the package…"
+#~ msgstr "正在安装软件包…"
 
-#: src/appwindow.cpp
-msgid "Installed Applications"
-msgstr "已安装应用"
+#~ msgid "Requesting…"
+#~ msgstr "正在请求…"
 
-#: src/appwindow.cpp
-msgid "Check for Updates"
-msgstr "检查更新"
+#~ msgid "Search request failed."
+#~ msgstr "搜索请求失败。"
 
-#: src/storeviews.cpp
-msgid "Retry"
-msgstr "重试"
+#~ msgid "Could not read the Flatpak applications."
+#~ msgstr "无法读取 Flatpak 应用。"
 
-#: src/storepages.cpp
-msgid "Open"
-msgstr "打开"
+#~ msgid "Installing the Flatpak application…"
+#~ msgstr "正在安装 Flatpak 应用…"
 
-#: src/storepages.cpp
-msgid "Update all"
-msgstr "全部更新"
+#~ msgid "Installation failed. Check the system package log."
+#~ msgstr "安装失败，请检查系统软件包日志。"
 
-#: src/storepages.cpp
-msgid "1 update"
-msgstr "1 个更新"
+#~ msgid "Could not start the Flatpak installer."
+#~ msgstr "无法启动 Flatpak 安装程序。"
 
-#: src/storepages.cpp
-msgid "updates"
-msgstr "个更新"
+#~ msgid "Downloading package…"
+#~ msgstr "正在下载安装包…"
 
-#: src/storepages.cpp
-msgid "Everything is up to date."
-msgstr "所有应用均为最新。"
+#~ msgid "Package download failed."
+#~ msgstr "安装包下载失败。"
 
-#: src/storepages.cpp
-msgid "Search installed applications"
-msgstr "搜索已安装应用"
+#~ msgid "Verifying and installing…"
+#~ msgstr "正在校验并安装…"
 
-#: src/storepages.cpp
-msgid "No applications installed."
-msgstr "未安装任何应用。"
-
-#: src/appwindow.cpp
-msgid "Reading installed applications…"
-msgstr "正在读取已安装应用…"
-
-#: src/appwindow.cpp
-msgid "Checking for updates…"
-msgstr "正在检查更新…"
-
-#: src/appwindow.cpp
-msgid "Could not check for updates."
-msgstr "无法检查更新。"
-
-#: src/appwindow.cpp
-msgid "Updating…"
-msgstr "正在更新…"
-
-#: src/appwindow.cpp
-msgid "Updating"
-msgstr "正在更新"
-
-#: src/appwindow.cpp
-msgid "Update complete."
-msgstr "更新完成。"
-
-#: src/appwindow.cpp
-msgid "Update failed."
-msgstr "更新失败。"
-
-#: src/appwindow.cpp
-msgid "updated successfully."
-msgstr "更新成功。"
-
-#: src/appwindow.cpp
-msgid "could not be updated."
-msgstr "无法更新。"
-
-#: src/appwindow.cpp
-msgid "could not be installed."
-msgstr "无法安装。"
-
-#: src/appwindow.cpp
-msgid "application updated."
-msgstr "个应用已更新。"
-
-#: src/appwindow.cpp
-msgid "applications updated."
-msgstr "个应用已更新。"
-
-#: src/appwindow.cpp
-msgid "New version"
-msgstr "新版本"
-
-#: src/appwindow.cpp
-msgid "Another installation is in progress."
-msgstr "另一个安装正在进行。"
-
-#: src/appwindow.cpp
-msgid "Search failed; showing local results."
-msgstr "搜索失败，显示本地结果。"
-
-#: src/appwindow.cpp
-msgid "Removing…"
-msgstr "正在卸载…"
-
-#: src/appwindow.cpp
-msgid "uninstalled."
-msgstr "已卸载。"
-
-#: src/appwindow.cpp
-msgid "could not be removed."
-msgstr "无法卸载。"
-
-#: src/appwindow.cpp
-msgid "will be removed from this system."
-msgstr "将从系统中移除。"
-
-#: src/appwindow.cpp
-msgid "Could not start"
-msgstr "无法启动"
-
-#: src/appwindow.cpp
-msgid "Could not start the updater."
-msgstr "无法启动更新程序。"
+#~ msgid "Could not start the package installer."
+#~ msgstr "无法启动安装程序。"
 
 #~ msgid "Spark Store catalog"
 #~ msgstr "Spark 应用商店目录"
 
 #~ msgid "Browse applications from the Spark Store catalog."
 #~ msgstr "浏览 Spark 应用商店目录中的应用。"
-
-#~ msgid "What's New"
-#~ msgstr "新内容"

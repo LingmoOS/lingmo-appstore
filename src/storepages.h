@@ -27,8 +27,11 @@ public:
     std::function<void(const App&)> onOpen;
     std::function<void(const App&)> onAction;
     std::function<std::string(const App&)> actionLabel;
+    std::function<void()> onRetry;
     void setApps(std::vector<App> apps);
     void setStatus(std::string text);
+    // Shows the Retry action beside a failed load's status, wired to onRetry.
+    void setRetryVisible(bool visible);
     // A running install's progress, shown on the matching list row.
     void setInstallProgress(const std::string& package, double progress);
     void refreshActions();
@@ -72,8 +75,10 @@ public:
     std::function<void(const App&)> onOpen;
     std::function<void(const App&)> onAction;
     std::function<std::string(const App&)> actionLabel;
+    std::function<void()> onRetry;
     void setApps(std::vector<App> apps);
     void setStatus(std::string text);
+    void setRetryVisible(bool visible);
     void setInstallProgress(const std::string& package, double progress);
     void refreshActions();
 
@@ -102,6 +107,9 @@ public:
 
     std::function<void(const InstalledApp&)> onUpdate;
     std::function<void()> onUpdateAll;
+    // Refresh the apt and Flatpak indexes before checking again, so the list
+    // is not limited to the indexes already on disk.
+    std::function<void()> onGetUpdates;
     std::function<void(const InstalledApp&)> onOpen;
     std::function<void()> onRetry;
 
@@ -117,6 +125,7 @@ protected:
 private:
     class Row;
     Lingmo::ui::Label* m_count;
+    Lingmo::ui::Button* m_getUpdates;
     Lingmo::ui::Button* m_updateAll;
     StatusLine* m_status;
     Lingmo::ui::Label* m_empty;
@@ -213,6 +222,8 @@ private:
     LibraryActions* m_actions;
     StatsStrip* m_strip;
     TextSection* m_changes;
+    TextSection* m_whatsNew;
+    InfoSection* m_info;
     SectionHeader* m_previewHeading;
     ScreenshotStrip* m_screenshots;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);

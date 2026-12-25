@@ -510,6 +510,31 @@ private:
     Lingmo::ui::Label* m_text;
 };
 
+// The structured "Information" block of an application page: the website as a
+// clickable link, the tags as chips, and the license and supported languages
+// where a source publishes them. Rows without data are hidden.
+class InfoSection final : public Lingmo::ui::View
+{
+public:
+    InfoSection();
+
+    void setApp(const App& app);
+    Lingmo::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
+
+protected:
+    void layout() override;
+    void paint(Lingmo::ui::Painter& painter) override;
+
+private:
+    class Row;
+    Row* addRow(std::string title);
+    void clear();
+
+    SectionHeader* m_header;
+    std::vector<Row*> m_rows;
+};
+
 // A page that scrolls its blocks vertically.
 class ScrollPage : public Lingmo::ui::View
 {

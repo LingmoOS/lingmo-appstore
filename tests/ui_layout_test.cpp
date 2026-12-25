@@ -95,6 +95,7 @@ Element visible(const std::string& dump, const std::string& name)
         return result;
     }
     const Element found = element(dump, name);
+    if (!found.found || found.hidden) std::fprintf(stderr, "visible() failed for \"%s\"\n", name.c_str());
     assert(found.found);
     assert(!found.hidden);
     return result;
@@ -164,10 +165,16 @@ size_t countVisibleUnder(const std::string& dump, const std::string& scope, cons
     return count;
 }
 
-void clickSidebar(AppWindow& window, int index)
+void clickSidebar(AppWindow& window, const char* id)
 {
-    // Sidebar entries start at y=104 and follow each other by 42.
-    TestInput::click(window.window(), {116, double(124 + 42 * index)});
+    // Locate the destination's row by its name and click its centre, so the
+    // test stays correct however the sidebar groups its entries (group headings
+    // and a collapsing strip both move the rows).
+    const std::string dump = window.window().layoutDump();
+    const Element row = deviceElement(dump, std::string("sidebar:") + id);
+    assert(row.found);
+    TestInput::click(window.window(),
+                     {row.geometry.x + row.geometry.width / 2, row.geometry.y + row.geometry.height / 2});
     window.window().grab(0);
 }
 
@@ -184,6 +191,9 @@ App sampleApp()
     app.updated = "2026-11-13";
     app.filename = "example.deb";
     app.details = "Application details for layout verification.";
+    app.website = "https://example.org";
+    app.tags = "tools;productivity";
+    app.license = "GPL-3.0-or-later";
     app.screenshots = {"https://example.invalid/one.png", "https://example.invalid/two.png"};
     return app;
 }
@@ -238,7 +248,7 @@ int main(int argc, char** argv)
     assertHidden(dump, "detailPage");
 
     // Activating a sidebar destination switches the page.
-    clickSidebar(window, 5);
+    clickSidebar(window, "categories");
     std::string categoriesDump = window.window().layoutDump();
     visible(categoriesDump, "categoriesPage");
     assertHidden(categoriesDump, "discoverPage");
@@ -248,7 +258,7 @@ int main(int argc, char** argv)
 
     // The updates page: an empty state, then the updates themselves. The
     // sidebar puts it between Categories and Installed.
-    clickSidebar(window, 6);
+    clickSidebar(window, "updates");
     window.window().grab(0);
     const std::string updatesDump = window.window().layoutDump();
     visible(updatesDump, "updatesPage");
@@ -263,7 +273,7 @@ int main(int argc, char** argv)
     update.version = "1.0";
     update.availableVersion = "1.1";
     window.useUpdates({update});
-    clickSidebar(window, 6);
+    clickSidebar(window, "updates");
     window.window().grab(0);
     const std::string updateRowsDump = window.window().layoutDump();
     assert(countVisible(updateRowsDump, "updateApplication") == 1);
@@ -285,7 +295,7 @@ int main(int argc, char** argv)
     beta.version = "2.0";
     beta.desktopId = "org.example.Beta";
     window.useInstalled({alpha, beta});
-    clickSidebar(window, 7);
+    clickSidebar(window, "installed");
     window.window().grab(0);
     const std::string installedDump = window.window().layoutDump();
     const Element installedPage = visible(installedDump, "installedPage");
@@ -311,12 +321,35 @@ int main(int argc, char** argv)
     // The catalog feeds the pages without a connection.
     window.useCatalog({sampleApp()});
     window.window().grab(0);
-    clickSidebar(window, 0);
+    clickSidebar(window, "discover");
     const std::string homeDump = window.window().layoutDump();
     visible(homeDump, "discoverPage");
     visible(homeDump, "homeHero");
     visible(homeDump, "heroTitle");
     visible(homeDump, "editorsChoice");
+
+    // Typing in the sidebar search shows the result cards; clicking a card
+    // opens the application's page — the card itself takes pointer events,
+    // not only its action button.
+    TestInput::setKeyboardFocus(window.window(), true);
+    TestInput::click(window.window(), {116, 67});
+    TestInput::typeText(window.window(), "Example");
+    window.window().grab(0);
+    const std::string resultsDump = window.window().layoutDump();
+    visible(resultsDump, "resultsPage");
+    const Element resultCard = deviceElement(resultsDump, "searchResult");
+    assert(resultCard.found);
+    TestInput::click(window.window(), {resultCard.geometry.x + resultCard.geometry.width / 2,
+                                       resultCard.geometry.y + resultCard.geometry.height / 2});
+    window.window().grab(0);
+    visible(window.window().layoutDump(), "detailPage");
+    // Back out of the detail and the results, so the following checks start
+    // from the home page again.
+    TestInput::typeKey(window.window(), key::Escape);
+    window.window().grab(0);
+    TestInput::typeKey(window.window(), key::Escape);
+    window.window().grab(0);
+    visible(window.window().layoutDump(), "discoverPage");
 
     // Opening an application shows its page, and Escape comes back.
     App info = sampleApp();
@@ -329,6 +362,10 @@ int main(int argc, char** argv)
     visible(detailDump, "applicationInstall");
     visible(detailDump, "applicationMetadata");
     assert(element(detailDump, "metadataLabel").found);
+    // The structured Information block holds the website, tags and license.
+    visible(detailDump, "applicationInformation");
+    // What's New carries the change log; the sample's details are present.
+    visible(detailDump, "applicationWhatsNew");
     // Not installed yet: no library actions under the header.
     assertNotVisible(detailDump, "detailOpen");
     assertNotVisible(detailDump, "detailUninstall");
@@ -401,8 +438,8 @@ int main(int argc, char** argv)
     TestInput::typeKey(window.window(), key::Escape);
     window.window().grab(0);
 
-    // A narrow window keeps the title off the window controls and the page
-    // inside the content area.
+    // A narrow window collapses the sidebar to an icon strip, so the title
+    // stays clear of the window controls and the page keeps its room.
     window.window().resize({980, 640});
     window.window().grab(0);
     const std::string narrowDump = window.window().layoutDump();
@@ -410,8 +447,9 @@ int main(int argc, char** argv)
     assert(narrowTitle.geometry.x == 88);
     const Element narrowRefresh = visible(narrowDump, "refreshButton");
     assert(narrowTitle.geometry.x + narrowTitle.geometry.width <= narrowRefresh.geometry.x);
+    // The sidebar collapsed to 60 px, leaving 980 - 60 for the content column.
     const Element narrowPage = visible(narrowDump, "discoverPage");
-    assert((narrowPage.geometry == RectF{34, 62, 980 - 232 - 2 * 34, 640 - 62 - 20}));
+    assert((narrowPage.geometry == RectF{34, 62, 980 - 60 - 2 * 34, 640 - 62 - 20}));
 
     // At a genuinely narrow content width the featured cards and application
     // rows become one column; their names keep useful room instead of being
@@ -424,13 +462,15 @@ int main(int argc, char** argv)
         catalog.push_back(app);
     }
     window.useCatalog(catalog);
-    window.window().resize({720, 640});
-    clickSidebar(window, 0);
+    // The sidebar has collapsed to a 60 px strip, so a 616 px window leaves the
+    // content the same ~488 px it had before the sidebar could collapse.
+    window.window().resize({616, 640});
+    clickSidebar(window, "discover");
     const std::string compactHomeDump = window.window().layoutDump();
     assert(visible(compactHomeDump, "featureTitle").geometry.width > 250);
     assert(visible(compactHomeDump, "applicationName").geometry.width > 240);
 
-    clickSidebar(window, 5);
+    clickSidebar(window, "categories");
     const std::string compactCategoriesDump = window.window().layoutDump();
     // Twelve categories occupy six rows in two columns rather than four in
     // three. The long heading also gets the width its empty note never uses.
@@ -442,7 +482,7 @@ int main(int argc, char** argv)
     assert(visible(compactDetailDump, "applicationMetadata").geometry.height == 116);
 
     window.useInstalled({beta});
-    clickSidebar(window, 7);
+    clickSidebar(window, "installed");
     window.window().grab(0);
     const std::string compactInstalledDump = window.window().layoutDump();
     // The actions move below the name and meta in a compact installed row.
@@ -460,7 +500,7 @@ int main(int argc, char** argv)
     }
     window.window().resize({1180, 800});
     window.useCatalog(many);
-    clickSidebar(window, 1); // Create: graphics, music and video.
+    clickSidebar(window, "create"); // Create: graphics, music and video.
     window.window().grab(0);
     const std::string firstPageDump = window.window().layoutDump();
     assert(countVisibleUnder(firstPageDump, "browsePage", "AppStore::AppListCell") == 12);
@@ -484,4 +524,18 @@ int main(int argc, char** argv)
     assert(countVisibleUnder(thirdPageDump, "browsePage", "AppStore::AppListCell") == 6);
     const std::string backPageDump = clickPager("browsePrev");
     assert(countVisibleUnder(backPageDump, "browsePage", "AppStore::AppListCell") == 12);
+
+    // A Flatpak-only application shows its own origin badge, never the orange
+    // "unknown source" pill: its origin is known even when the official
+    // repository does not carry it.
+    App flatpakOnly = sampleApp();
+    flatpakOnly.source = AppStore::Source::Flatpak;
+    flatpakOnly.package = "org.example.FlatpakOnly";
+    flatpakOnly.sources = {AppStore::Source::Flatpak};
+    window.useCatalog({flatpakOnly});
+    window.openApp(flatpakOnly);
+    window.window().grab(0);
+    const std::string flatpakDetailDump = window.window().layoutDump();
+    assert(element(flatpakDetailDump, "badgeFlatpak").found);
+    assert(!element(flatpakDetailDump, "badgeUnknown").found);
 }

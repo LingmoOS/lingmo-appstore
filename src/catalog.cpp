@@ -316,6 +316,8 @@ App parseAppInfo(const Value& root, App app)
     app.updated = firstString(root, {"Update"});
     app.tags = firstString(root, {"Tags"});
     app.details = firstString(root, {"More"});
+    app.license = firstString(root, {"License", "license", "Licence", "licence"});
+    app.languages = firstString(root, {"Languages", "languages", "language"});
     app.screenshots.clear();
     const Value imageUrls = Value::parse(firstString(root, {"img_urls", "screenshots"})).value_or(Value{});
     if (imageUrls.isArray()) {

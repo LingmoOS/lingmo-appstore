@@ -451,6 +451,7 @@ std::vector<App> parseAppStream(std::string_view xml, const std::filesystem::pat
             urlAt = textEnd;
         }
         app.details = plainText(elementText(block, "description"));
+        app.license = elementText(block, "project_license");
         app.category = categoryKey(childTexts(block, "category"));
 
         // A cached icon is already on disk; the remote one is a download.

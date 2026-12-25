@@ -37,9 +37,11 @@ std::string foldedText(std::string text)
     return text;
 }
 
-std::string detailText(const App& app)
+// The long-form description under "About This App". The website and tags now
+// live in their own structured Information block, so only the prose is here.
+std::string aboutText(const App& app)
 {
-    std::string source = app.details.empty() ? app.description : app.details;
+    std::string source = app.description;
     std::string result;
     size_t start = 0;
     while (start <= source.size()) {
@@ -52,9 +54,27 @@ std::string detailText(const App& app)
         if (end == std::string::npos) break;
         start = end + 1;
     }
-    if (!app.website.empty()) result = tr("Website: ") + app.website + "\n\n" + result;
-    if (!app.tags.empty()) result += "\n\n" + tr("Tags: ") + app.tags;
-    if (result.empty()) result = tr("No details were published for this application.");
+    return result;
+}
+
+// The update notes under "What's New". Spark carries these in More; when a
+// source has no separate change log the block is hidden instead of repeating
+// the description.
+std::string whatsNewText(const App& app)
+{
+    if (app.details.empty()) return {};
+    std::string result;
+    size_t start = 0;
+    while (start <= app.details.size()) {
+        const size_t end = app.details.find('\n', start);
+        std::string line = app.details.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, 2, "* ") == 0) line.replace(first, 2, "• ");
+        if (!result.empty()) result += '\n';
+        result += line;
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
     return result;
 }
 
@@ -140,6 +160,9 @@ DiscoverPage::DiscoverPage(CatalogClient& client)
     m_status = body()->addChild<StatusLine>();
     m_status->setName("catalogStatus");
     m_status->setVisible(false);
+    m_status->onRetry = [this] {
+        if (onRetry) onRetry();
+    };
     body()->addBlock(m_hero);
     body()->addBlock(m_features);
     body()->addBlock(m_heading);
@@ -173,6 +196,11 @@ void DiscoverPage::setStatus(std::string text)
     m_status->setVisible(!m_status->text().empty());
     requestLayout();
     if (window()) window()->requestLayout();
+}
+
+void DiscoverPage::setRetryVisible(bool visible)
+{
+    m_status->setRetryVisible(visible);
 }
 
 void DiscoverPage::setInstallProgress(const std::string& package, double progress)
@@ -321,6 +349,9 @@ BrowsePage::BrowsePage(CatalogClient& client)
     m_status = body()->addChild<StatusLine>();
     m_status->setName("catalogStatus");
     m_status->setVisible(false);
+    m_status->onRetry = [this] {
+        if (onRetry) onRetry();
+    };
     body()->addBlock(m_count);
     body()->addBlock(m_list);
     body()->addBlock(m_pager);
@@ -363,6 +394,11 @@ void BrowsePage::setStatus(std::string text)
     m_status->setVisible(!m_status->text().empty());
     requestLayout();
     if (window()) window()->requestLayout();
+}
+
+void BrowsePage::setRetryVisible(bool visible)
+{
+    m_status->setRetryVisible(visible);
 }
 
 void BrowsePage::setInstallProgress(const std::string& package, double progress)
@@ -489,6 +525,7 @@ private:
 
 UpdatesPage::UpdatesPage()
     : m_count(addChild<Label>())
+    , m_getUpdates(addChild<Button>(tr("Get updates")))
     , m_updateAll(addChild<Button>(tr("Update all")))
     , m_status(addChild<StatusLine>())
     , m_empty(addChild<Label>())
@@ -498,6 +535,10 @@ UpdatesPage::UpdatesPage()
     m_count->setName("updatesCount");
     m_count->setFontSize(13);
     m_count->setColor(ColorRecipe(ColorId::DisabledText));
+    m_getUpdates->setName("updatesGetUpdates");
+    m_getUpdates->onClicked = [this] {
+        if (onGetUpdates) onGetUpdates();
+    };
     m_updateAll->setName("updatesUpdateAll");
     m_updateAll->onClicked = [this] {
         if (onUpdateAll) onUpdateAll();
@@ -545,6 +586,7 @@ void UpdatesPage::setApps(std::vector<InstalledApp> apps)
     m_count->setText(m_apps.size() == 1 ? tr("1 update")
                                        : std::to_string(m_apps.size()) + " " + tr("updates"));
     m_empty->setVisible(m_apps.empty());
+    m_getUpdates->setEnabled(!m_busy);
     m_updateAll->setEnabled(!m_busy && !m_apps.empty());
     m_list->setRowCount(m_apps.size());
     m_list->reload();
@@ -563,6 +605,7 @@ void UpdatesPage::setRetryVisible(bool visible) { m_status->setRetryVisible(visi
 void UpdatesPage::setBusy(bool busy)
 {
     m_busy = busy;
+    m_getUpdates->setEnabled(!busy);
     m_updateAll->setEnabled(!busy && !m_apps.empty());
     if (!busy) {
         m_busyPackage.clear();
@@ -585,9 +628,10 @@ void UpdatesPage::layout()
 {
     const RectF r = localRect();
     m_updateAll->setGeometry({std::max(0.0, r.width - 108), 0, 108, 30});
-    m_count->setGeometry({0, 6, std::max(0.0, r.width - 124), 18});
+    m_getUpdates->setGeometry({std::max(0.0, r.width - 108 - 108 - 8), 0, 108, 30});
+    m_count->setGeometry({0, 6, std::max(0.0, r.width - 124 - 108 - 8), 18});
     const double top = m_status->isVisible() ? 44 : 34;
-    m_status->setGeometry({0, 18, r.width - 124, 22});
+    m_status->setGeometry({0, 18, r.width - 124 - 108 - 8, 22});
     m_list->setGeometry({0, top, r.width, std::max(0.0, r.height - top)});
     m_empty->setGeometry(m_list->geometry());
 }
@@ -601,21 +645,23 @@ class ResultCard final : public View
 public:
     explicit ResultCard(CatalogClient& client)
         : m_client(client)
-        , m_icon(addChild<AppIcon>(46))
+        , m_icon(addChild<AppIcon>(48))
         , m_name(addChild<Label>())
         , m_summary(addChild<Label>())
+        , m_badges(addChild<SourceBadges>())
         , m_action(addChild<Button>(tr("Get")))
         , m_progress(addChild<ProgressBar>())
         , m_preview(addChild<ImageView>())
         , m_placeholder(addChild<Icon>("image", 26))
     {
         setName("searchResult");
-        m_name->setFontSize(14);
+        m_name->setFontSize(15);
         m_name->setWeight(600);
         m_name->setElide(Label::Elide::Right);
         m_summary->setFontSize(12);
         m_summary->setColor(ColorRecipe(ColorId::DisabledText));
         m_summary->setElide(Label::Elide::Right);
+        m_badges->setName("searchResultSource");
         m_action->setName("searchResultAction");
         m_progress->setName("searchResultProgress");
         m_progress->setVisible(false);
@@ -636,6 +682,9 @@ public:
 
     std::function<void()> onActivated;
     std::function<void()> onAction;
+    // The whole card opens the application's page; the Get button inside it
+    // performs its own action.
+    bool acceptsPointer() const override { return true; }
 
     void setActionText(std::string text) { m_action->setText(std::move(text)); }
 
@@ -665,6 +714,7 @@ public:
         m_icon->bind(m_client, app, server);
         m_name->setText(app.name.empty() ? app.package : app.name);
         m_summary->setText(app.description.empty() ? categoryTitle(app.category) : app.description);
+        m_badges->setApp(app);
         m_preview->setVisible(false);
         m_placeholder->setVisible(true);
         requestLayout();
@@ -676,14 +726,16 @@ protected:
     void layout() override
     {
         const RectF r = localRect();
-        m_icon->setGeometry({0, 0, 46, 46});
+        m_icon->setGeometry({0, 0, 48, 48});
         const double actionWidth = 72;
-        const double textWidth = std::max(0.0, r.width - 58 - actionWidth - 10);
-        m_name->setGeometry({58, 2, textWidth, 20});
-        m_summary->setGeometry({58, 24, textWidth, 18});
-        m_action->setGeometry({r.width - actionWidth, 8, actionWidth, 28});
-        m_progress->setGeometry({r.width - actionWidth, 19, actionWidth, 6});
-        const RectF preview{0, 62, r.width, std::max(0.0, r.height - 62 - 16)};
+        const double textWidth = std::max(0.0, r.width - 60 - actionWidth - 10);
+        m_name->setGeometry({60, 3, textWidth, 22});
+        m_summary->setGeometry({60, 27, textWidth, 18});
+        // The origin badges sit under the summary; the preview panel below them.
+        m_badges->setGeometry({60, 48, std::min(textWidth, m_badges->sizeHint().width), 20});
+        m_action->setGeometry({r.width - actionWidth, 10, actionWidth, 28});
+        m_progress->setGeometry({r.width - actionWidth, 21, actionWidth, 6});
+        const RectF preview{0, 72, r.width, std::max(0.0, r.height - 72 - 16)};
         m_preview->setGeometry(preview);
         m_placeholder->setGeometry({std::round((preview.width - 26) / 2), std::round(preview.y + (preview.height - 26) / 2),
                                     26, 26});
@@ -692,19 +744,40 @@ protected:
     void paint(Painter& painter) override
     {
         const Theme& theme = Theme::current();
-        if (m_hovered) painter.fillRoundedRect(localRect().adjusted(2, 2, -2, -2), 12, rowHoverLight(), themeCorners());
+        // A pressed card deepens its wash, so the click has a visible answer
+        // beyond the page change it triggers.
+        const Color wash = m_pressed ? rowPressedLight() : (m_hovered ? rowHoverLight() : Color{0, 0, 0, 0});
+        if (wash.a != 0) painter.fillRoundedRect(localRect().adjusted(2, 2, -2, -2), 12, wash, themeCorners());
         // The picture sits on its own panel, so a mostly white screenshot still
         // reads as a picture rather than as the page.
-        painter.fillRoundedRect({0, 62, localRect().width, std::max(0.0, localRect().height - 62 - 16)}, 10,
+        painter.fillRoundedRect({0, 72, localRect().width, std::max(0.0, localRect().height - 72 - 16)}, 10,
                                 theme.darkMode ? theme.background.lighter(1.08) : theme.alternateBackground,
                                 themeCorners());
     }
 
-    void pointerEnter() override { m_hovered = true; requestPaint(); }
-    void pointerLeave() override { m_hovered = false; requestPaint(); }
+    void pointerEnter() override
+    {
+        m_hovered = true;
+        requestPaint();
+    }
+    void pointerLeave() override
+    {
+        m_hovered = false;
+        m_pressed = false;
+        requestPaint();
+    }
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Left && localRect().contains(event.position)) {
+            m_pressed = true;
+            requestPaint();
+        }
+    }
     void pointerRelease(const PointerEvent& event) override
     {
+        m_pressed = false;
         if (event.button == MouseButton::Left && localRect().contains(event.position) && onActivated) onActivated();
+        requestPaint();
     }
 
 private:
@@ -712,6 +785,11 @@ private:
     {
         const Theme& theme = Theme::current();
         return theme.darkMode ? Color{255, 255, 255, 24} : Color{0, 0, 0, 10};
+    }
+    static Color rowPressedLight()
+    {
+        const Theme& theme = Theme::current();
+        return theme.darkMode ? Color{255, 255, 255, 40} : Color{0, 0, 0, 22};
     }
 
     void fetchPreview(const App& app, const std::string& server)
@@ -742,6 +820,7 @@ private:
     AppIcon* m_icon;
     Label* m_name;
     Label* m_summary;
+    SourceBadges* m_badges;
     Button* m_action;
     ProgressBar* m_progress;
     ImageView* m_preview;
@@ -749,6 +828,7 @@ private:
     App m_app;
     double m_progressValue = kProgressHidden;
     bool m_hovered = false;
+    bool m_pressed = false;
     std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 };
 
@@ -1209,12 +1289,16 @@ DetailPage::DetailPage(CatalogClient& client)
     , m_actions(m_body->addChild<LibraryActions>())
     , m_strip(m_body->addChild<StatsStrip>())
     , m_changes(m_body->addChild<TextSection>(tr("About This App"), std::string{}))
+    , m_whatsNew(m_body->addChild<TextSection>(tr("What's New"), std::string{}))
+    , m_info(m_body->addChild<InfoSection>())
     , m_previewHeading(m_body->addChild<SectionHeader>(tr("Preview")))
     , m_screenshots(m_body->addChild<ScreenshotStrip>(client))
 {
     setName("detailPage");
     m_strip->setName("applicationMetadata");
     m_changes->setName("applicationChanges");
+    m_whatsNew->setName("applicationWhatsNew");
+    m_info->setName("applicationInformation");
     m_previewHeading->setName("previewHeading");
     m_header->onInstall = [this] {
         if (onInstall) onInstall();
@@ -1238,6 +1322,8 @@ DetailPage::DetailPage(CatalogClient& client)
     m_body->addBlock(m_actions);
     m_body->addBlock(m_strip);
     m_body->addBlock(m_changes);
+    m_body->addBlock(m_whatsNew);
+    m_body->addBlock(m_info);
     m_body->addBlock(m_previewHeading);
     m_body->addBlock(m_screenshots);
 }
@@ -1248,8 +1334,15 @@ void DetailPage::setApp(const App& app, const std::string& server)
 {
     m_header->setApp(app, server, m_client);
     m_strip->setApp(app);
-    m_changes->setText(detailText(app));
+    const std::string about = aboutText(app);
+    m_changes->setText(about.empty() ? tr("No details were published for this application.") : about);
     m_changes->setNote(versionNote(app));
+    // What's New carries the source's change log; without one it stays hidden
+    // instead of repeating the description.
+    const std::string whatsNew = whatsNewText(app);
+    m_whatsNew->setText(whatsNew);
+    m_whatsNew->setVisible(!whatsNew.empty());
+    m_info->setApp(app);
     m_screenshots->setApp(app, server);
     m_previewHeading->setVisible(m_screenshots->hasScreenshots());
     requestLayout();
